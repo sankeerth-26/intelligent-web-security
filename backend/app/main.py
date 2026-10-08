@@ -3,12 +3,12 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, Path, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import database_is_available, get_db
-from app.models import Assessment, TargetApplication
+from app.models import Assessment, TargetApplication, utc_now
 from app.schemas import AssessmentRead, TargetCreate, TargetRead
 
 app = FastAPI(title="Intelligent Web Security API")
@@ -123,3 +123,84 @@ def get_assessment(
     if assessment is None:
         raise HTTPException(status_code=404, detail="Assessment not found")
     return assessment
+
+
+def transition_assessment(
+    assessment_id: int,
+    expected_status: str,
+    next_status: str,
+    timestamp_field: str,
+    conflict_detail: str,
+    session: Session,
+) -> Assessment:
+    result = session.execute(
+        update(Assessment)
+        .where(
+            Assessment.id == assessment_id,
+            Assessment.status == expected_status,
+        )
+        .values(status=next_status, **{timestamp_field: utc_now()})
+    )
+    if result.rowcount != 1:
+        session.rollback()
+        if session.get(Assessment, assessment_id) is None:
+            raise HTTPException(status_code=404, detail="Assessment not found")
+        raise HTTPException(status_code=409, detail=conflict_detail)
+
+    session.commit()
+    assessment = session.get(Assessment, assessment_id)
+    if assessment is None:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    return assessment
+
+
+@app.post(
+    "/api/assessments/{assessment_id}/start", response_model=AssessmentRead
+)
+def start_assessment(
+    assessment_id: Annotated[int, Path(gt=0)],
+    session: DbSession,
+    _empty_body: EmptyBody,
+) -> Assessment:
+    return transition_assessment(
+        assessment_id=assessment_id,
+        expected_status="pending",
+        next_status="running",
+        timestamp_field="started_at",
+        conflict_detail="Assessment cannot be started from its current state",
+        session=session,
+    )
+
+
+@app.post(
+    "/api/assessments/{assessment_id}/complete", response_model=AssessmentRead
+)
+def complete_assessment(
+    assessment_id: Annotated[int, Path(gt=0)],
+    session: DbSession,
+    _empty_body: EmptyBody,
+) -> Assessment:
+    return transition_assessment(
+        assessment_id=assessment_id,
+        expected_status="running",
+        next_status="completed",
+        timestamp_field="completed_at",
+        conflict_detail="Assessment cannot be completed from its current state",
+        session=session,
+    )
+
+
+@app.post("/api/assessments/{assessment_id}/fail", response_model=AssessmentRead)
+def fail_assessment(
+    assessment_id: Annotated[int, Path(gt=0)],
+    session: DbSession,
+    _empty_body: EmptyBody,
+) -> Assessment:
+    return transition_assessment(
+        assessment_id=assessment_id,
+        expected_status="running",
+        next_status="failed",
+        timestamp_field="completed_at",
+        conflict_detail="Assessment cannot be failed from its current state",
+        session=session,
+    )
