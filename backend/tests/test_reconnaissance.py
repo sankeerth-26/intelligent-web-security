@@ -1,0 +1,443 @@
+"""Local-only tests for the Stage 2B-1 reconnaissance foundation."""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.execution.contracts import ExecutionStatus
+from app.execution.target import normalize_target_url
+from app.reconnaissance import (
+    ALLOWED_METADATA_HEADERS,
+    AuthorizationPolicy,
+    DestinationSafetyPolicy,
+    FakeReconnaissanceTransport,
+    ReconErrorCode,
+    ReconnaissanceExecutor,
+    ReconnaissancePolicyError,
+    ReconnaissanceRequest,
+    ReconnaissanceTransportError,
+    RequestBudget,
+    RequestLimits,
+    TransportResponse,
+    TrustedReconnaissanceAuthorization,
+)
+
+
+_DEFAULT_AUTHORIZATION = object()
+
+
+def target(url: str = "https://example.test/app"):
+    return normalize_target_url(url)
+
+
+def authorization(
+    *,
+    scheme: str = "https",
+    hostname: str = "example.test",
+    ports: frozenset[int] = frozenset({443}),
+    path: str = "/app",
+    expires_at: datetime | None = None,
+) -> TrustedReconnaissanceAuthorization:
+    return TrustedReconnaissanceAuthorization(
+        allowed_scheme=scheme,
+        canonical_hostname=hostname,
+        allowed_ports=ports,
+        allowed_path_prefix=path,
+        expires_at=expires_at or datetime.now(timezone.utc) + timedelta(hours=1),
+        authorization_reference="approval_123",
+        provenance="internal_review",
+    )
+
+
+def recon_request(
+    url: str = "https://example.test/app",
+    *,
+    auth: TrustedReconnaissanceAuthorization | None | object = _DEFAULT_AUTHORIZATION,
+    addresses: tuple[str, ...] = ("93.184.216.34",),
+    timeout: float = 0.5,
+    limits: RequestLimits | None = None,
+) -> ReconnaissanceRequest:
+    return ReconnaissanceRequest(
+        assessment_id=12,
+        target_id=4,
+        target=target(url),
+        authorization=(
+            authorization() if auth is _DEFAULT_AUTHORIZATION else auth
+        ),
+        timeout_seconds=timeout,
+        limits=limits or RequestLimits(),
+        resolved_addresses=addresses,
+        correlation_id="recon_test_12",
+    )
+
+
+def test_authorization_denies_missing_context() -> None:
+    with pytest.raises(ReconnaissancePolicyError) as caught:
+        AuthorizationPolicy().authorize(target(), None)
+    assert caught.value.code == ReconErrorCode.AUTHORIZATION_DENIED
+
+
+def test_authorization_denies_expired_context() -> None:
+    expired = authorization(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+    with pytest.raises(ReconnaissancePolicyError) as caught:
+        AuthorizationPolicy().authorize(target(), expired)
+    assert caught.value.code == ReconErrorCode.AUTHORIZATION_DENIED
+
+
+@pytest.mark.parametrize(
+    ("url", "auth"),
+    [
+        ("http://example.test/app", authorization()),
+        ("https://other.test/app", authorization()),
+        ("https://example.test:8443/app", authorization()),
+        ("https://example.test/application", authorization()),
+        ("https://example.test/app/%2e%2e/admin", authorization()),
+        ("https://example.test/app%2fadmin", authorization()),
+    ],
+)
+def test_authorization_denies_scope_mismatches(url, auth) -> None:
+    with pytest.raises(ReconnaissancePolicyError) as caught:
+        AuthorizationPolicy().authorize(target(url), auth)
+    assert caught.value.code == ReconErrorCode.SCOPE_DENIED
+
+
+def test_authorization_allows_exact_approved_target() -> None:
+    policy = AuthorizationPolicy()
+    policy.authorize(target(), authorization())
+
+
+@pytest.mark.parametrize("path", ["/app//", "//app", "/app/\x00"])
+def test_authorization_rejects_noncanonical_path_prefix(path: str) -> None:
+    with pytest.raises(ReconnaissancePolicyError) as caught:
+        AuthorizationPolicy().authorize(
+            target("https://example.test/app/users"), authorization(path=path)
+        )
+    assert caught.value.code == ReconErrorCode.SCOPE_DENIED
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.test/app/",
+    "https://example.test/app/users",
+    "https://example.test/app/users/profile",
+])
+def test_canonical_trailing_slash_prefix_allows_its_subtree(url: str) -> None:
+    AuthorizationPolicy().authorize(target(url), authorization(path="/app/"))
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.test/app2",
+    "https://example.test/application",
+])
+def test_canonical_trailing_slash_prefix_denies_sibling_paths(url: str) -> None:
+    with pytest.raises(ReconnaissancePolicyError) as caught:
+        AuthorizationPolicy().authorize(target(url), authorization(path="/app/"))
+    assert caught.value.code == ReconErrorCode.SCOPE_DENIED
+
+
+def test_authorization_allows_empty_query_only() -> None:
+    policy = AuthorizationPolicy()
+    policy.authorize(target("https://example.test/app"), authorization())
+    policy.authorize(target("https://example.test/app?"), authorization())
+
+
+@pytest.mark.parametrize("query", ["q=test", "admin=true"])
+def test_authorization_denies_nonempty_query_without_leaking_value(query: str) -> None:
+    url = f"https://example.test/app?{query}"
+    transport = FakeReconnaissanceTransport()
+    result = asyncio.run(
+        ReconnaissanceExecutor(transport).run(recon_request(url))
+    )
+    assert result.errors == (ReconErrorCode.SCOPE_DENIED,)
+    assert query not in repr(result)
+    assert transport.calls == 0
+
+
+def test_authorization_rejects_expiry_without_timezone() -> None:
+    with pytest.raises(ValueError):
+        authorization(expires_at=datetime(2030, 1, 1))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost/",
+        "http://127.0.0.1/",
+        "http://[::1]/",
+        "http://10.0.0.1/",
+        "http://172.16.0.1/",
+        "http://192.168.1.1/",
+        "http://169.254.1.1/",
+        "http://0.0.0.0/",
+        "http://224.0.0.1/",
+        "http://[fc00::1]/",
+        "http://[fe80::1]/",
+        "http://[::]/",
+        "http://[ff02::1]/",
+        "http://[::ffff:8.8.8.8]/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://metadata.google.internal/",
+    ],
+)
+def test_destination_policy_denies_non_public_and_metadata_targets(url) -> None:
+    with pytest.raises(ReconnaissancePolicyError) as caught:
+        DestinationSafetyPolicy().validate(target(url))
+    assert caught.value.code == ReconErrorCode.UNSAFE_DESTINATION
+
+
+def test_destination_policy_denies_internal_names_and_missing_address_evidence() -> None:
+    policy = DestinationSafetyPolicy()
+    with pytest.raises(ReconnaissancePolicyError):
+        policy.validate(target("https://service.internal/app"), ("93.184.216.34",))
+    with pytest.raises(ReconnaissancePolicyError):
+        policy.validate(target("https://localhost/app"), ("93.184.216.34",))
+    with pytest.raises(ReconnaissancePolicyError):
+        policy.validate(target("https://example.test/app"))
+
+
+@pytest.mark.parametrize("hostname", ["intranet", "database", "printer"])
+def test_destination_policy_rejects_single_label_hostnames(hostname: str) -> None:
+    policy = DestinationSafetyPolicy()
+    with pytest.raises(ReconnaissancePolicyError) as caught:
+        policy.validate(target(f"https://{hostname}/app"))
+    assert caught.value.code == ReconErrorCode.UNSAFE_DESTINATION
+
+
+def test_destination_policy_rejects_single_label_hostname_with_global_evidence() -> None:
+    with pytest.raises(ReconnaissancePolicyError) as caught:
+        DestinationSafetyPolicy().validate(
+            target("https://intranet/app"), ("93.184.216.34",)
+        )
+    assert caught.value.code == ReconErrorCode.UNSAFE_DESTINATION
+
+
+def test_destination_policy_allows_multilabel_public_hostname_with_global_evidence() -> None:
+    assert DestinationSafetyPolicy().validate(
+        target("https://www.example.com/app"), ("93.184.216.34",)
+    ) == ("93.184.216.34",)
+
+
+def test_destination_policy_rejects_mixed_public_and_private_addresses() -> None:
+    with pytest.raises(ReconnaissancePolicyError):
+        DestinationSafetyPolicy().validate(
+            target(), ("93.184.216.34", "10.0.0.2")
+        )
+
+
+def test_destination_policy_allows_injected_public_address_without_resolving() -> None:
+    assert DestinationSafetyPolicy().validate(target(), ("93.184.216.34",)) == (
+        "93.184.216.34",
+    )
+
+
+def test_request_limits_are_fixed_and_response_size_is_bounded() -> None:
+    limits = RequestLimits(max_response_bytes=1024)
+    assert limits.max_requests == 1
+    assert limits.max_redirects == 0
+    assert limits.max_discovered_urls == 0
+    assert limits.max_crawl_depth == 0
+    assert limits.max_concurrent_requests == 1
+    assert limits.max_response_bytes == 1024
+    with pytest.raises(ValueError):
+        RequestLimits(max_requests=2)
+    with pytest.raises(ValueError):
+        RequestLimits(max_redirects=1)
+    with pytest.raises(ValueError):
+        RequestLimits(max_response_bytes=300 * 1024)
+
+
+def test_request_budget_allows_one_and_denies_second_request() -> None:
+    budget = RequestBudget()
+    budget.consume_request()
+    assert budget.request_count == 1
+    with pytest.raises(ReconnaissancePolicyError) as caught:
+        budget.consume_request()
+    assert caught.value.code == ReconErrorCode.REQUEST_BUDGET_EXHAUSTED
+
+
+def test_fake_transport_returns_deterministic_metadata_and_never_contacts_target() -> None:
+    response = TransportResponse(
+        status_code=200,
+        content_type="text/html; charset=utf-8",
+        bytes_received=123,
+        headers={
+            "content-type": "text/html; charset=utf-8",
+            "server": "nginx/1.2",
+            "x-frame-options": "DENY",
+        },
+    )
+    transport = FakeReconnaissanceTransport(response)
+    result = asyncio.run(ReconnaissanceExecutor(transport).run(recon_request()))
+
+    assert result.execution_status == ExecutionStatus.COMPLETED
+    assert result.status_code == 200
+    assert result.content_type == "text_html"
+    assert result.bytes_received == 123
+    assert result.request_count == 1
+    assert result.selected_headers == {
+        "server": "present",
+        "content_type": "present",
+        "x_frame_options": "present",
+    }
+    assert transport.calls == 1
+    assert transport.last_max_response_bytes == 256 * 1024
+
+
+def test_fake_transport_http_error_is_metadata_not_an_exception() -> None:
+    transport = FakeReconnaissanceTransport(
+        TransportResponse(503, "text/plain", 20, {"server": "private backend value"})
+    )
+    result = asyncio.run(ReconnaissanceExecutor(transport).run(recon_request()))
+
+    assert result.execution_status == ExecutionStatus.COMPLETED
+    assert result.status_code == 503
+    assert result.warnings
+    assert result.selected_headers == {"server": "present"}
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"authorization": "Bearer secret"},
+        {"set-cookie": "session=secret"},
+        {"cookie": "session=secret"},
+    ],
+)
+def test_executor_rejects_disallowed_sensitive_headers(headers) -> None:
+    transport = FakeReconnaissanceTransport(
+        TransportResponse(200, "text/html", 10, headers)
+    )
+    result = asyncio.run(ReconnaissanceExecutor(transport).run(recon_request()))
+
+    assert result.execution_status == ExecutionStatus.FAILED
+    assert result.errors == (ReconErrorCode.INVALID_RESPONSE_METADATA,)
+    assert "secret" not in repr(result)
+
+
+def test_executor_rejects_response_over_size_limit() -> None:
+    limits = RequestLimits(max_response_bytes=8)
+    response = TransportResponse(200, "text/html", 9)
+    result = asyncio.run(
+        ReconnaissanceExecutor(FakeReconnaissanceTransport(response)).run(
+            recon_request(limits=limits)
+        )
+    )
+    assert result.errors == (ReconErrorCode.RESPONSE_TOO_LARGE,)
+
+
+def test_transport_metadata_rejects_unbounded_and_malformed_header_values() -> None:
+    with pytest.raises(ValueError):
+        TransportResponse(200, "text/html", 2, {"server": "x" * 2049})
+    with pytest.raises(ValueError):
+        TransportResponse(200, "text/html", 2, {"server": "safe\r\nsecret"})
+
+
+def test_executor_transport_failure_is_safe_and_does_not_leak_exception_text() -> None:
+    transport = FakeReconnaissanceTransport(
+        error=ReconnaissanceTransportError(ReconErrorCode.TRANSPORT_ERROR)
+    )
+    result = asyncio.run(ReconnaissanceExecutor(transport).run(recon_request()))
+    assert result.execution_status == ExecutionStatus.FAILED
+    assert result.errors == (ReconErrorCode.TRANSPORT_ERROR,)
+    assert "exception" not in repr(result).lower()
+
+
+def test_fake_transport_timeout_is_safe_transport_failure() -> None:
+    class TimeoutTransport:
+        async def get_metadata(self, _target, *, max_response_bytes):
+            raise TimeoutError("private transport timeout details")
+
+    result = asyncio.run(
+        ReconnaissanceExecutor(TimeoutTransport()).run(recon_request())
+    )
+    assert result.execution_status == ExecutionStatus.FAILED
+    assert result.errors == (ReconErrorCode.TRANSPORT_ERROR,)
+    assert "private transport timeout details" not in repr(result)
+
+
+def test_executor_timeout_returns_terminal_safe_result() -> None:
+    class SlowTransport:
+        async def get_metadata(self, _target, *, max_response_bytes):
+            await asyncio.sleep(0.1)
+            return TransportResponse(200, "text/html", 1)
+
+    result = asyncio.run(
+        ReconnaissanceExecutor(SlowTransport()).run(
+            recon_request(timeout=0.01)
+        )
+    )
+    assert result.execution_status == ExecutionStatus.TIMED_OUT
+    assert result.errors == (ReconErrorCode.TIMED_OUT,)
+
+
+def test_executor_denies_authorization_before_transport_invocation() -> None:
+    transport = FakeReconnaissanceTransport()
+    result = asyncio.run(
+        ReconnaissanceExecutor(transport).run(recon_request(auth=None))
+    )
+    assert result.errors == (ReconErrorCode.AUTHORIZATION_DENIED,)
+    assert result.request_count == 0
+    assert transport.calls == 0
+
+
+def test_executor_denies_unsafe_destination_before_transport_invocation() -> None:
+    transport = FakeReconnaissanceTransport()
+    result = asyncio.run(
+        ReconnaissanceExecutor(transport).run(
+            recon_request(addresses=("127.0.0.1",))
+        )
+    )
+    assert result.errors == (ReconErrorCode.UNSAFE_DESTINATION,)
+    assert transport.calls == 0
+
+
+def test_executor_invokes_transport_once_and_never_follows_redirects() -> None:
+    transport = FakeReconnaissanceTransport(
+        TransportResponse(302, "text/html", 0, {"server": "redirector"})
+    )
+    result = asyncio.run(ReconnaissanceExecutor(transport).run(recon_request()))
+    assert transport.calls == 1
+    assert result.request_count == 1
+    assert result.status_code == 302
+    assert result.warnings
+
+
+def test_result_is_immutable_and_contains_no_body_or_raw_target_query() -> None:
+    transport = FakeReconnaissanceTransport(
+        TransportResponse(200, "application/json", 5, {"server": "opaque-value"})
+    )
+    request = recon_request("https://example.test/app?token=private")
+    result = asyncio.run(ReconnaissanceExecutor(transport).run(request))
+
+    with pytest.raises(TypeError):
+        result.selected_headers["server"] = "changed"
+    assert "private" not in repr(result)
+    assert "opaque-value" not in repr(result)
+    assert not hasattr(result, "body")
+    assert not hasattr(result, "response_body")
+
+
+def test_result_contract_rejects_arbitrary_values_and_header_names() -> None:
+    result = asyncio.run(
+        ReconnaissanceExecutor(FakeReconnaissanceTransport()).run(recon_request())
+    )
+    with pytest.raises(ValueError):
+        replace(result, selected_headers={"authorization": "present"})
+    assert ALLOWED_METADATA_HEADERS
+
+
+def test_fake_transport_path_performs_no_dns_or_socket_connection(monkeypatch) -> None:
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("network access is forbidden")
+
+    monkeypatch.setattr(socket, "getaddrinfo", forbidden)
+    monkeypatch.setattr(socket, "create_connection", forbidden)
+    transport = FakeReconnaissanceTransport(TransportResponse(200, "text/plain", 0))
+    result = asyncio.run(ReconnaissanceExecutor(transport).run(recon_request()))
+
+    assert result.execution_status == ExecutionStatus.COMPLETED
+    assert transport.calls == 1
