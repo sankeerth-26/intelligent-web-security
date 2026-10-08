@@ -12,7 +12,7 @@ Stage 1C establishes the initial frontend, backend, local REST connection, and S
 - **Backend:** Python and FastAPI
 - **Prototype database:** SQLite, accessed through SQLAlchemy
 - **Schema migrations:** Alembic
-- **Communication:** JSON over REST; the frontend checks `GET /api/health`
+- **Communication:** JSON over REST; the frontend uses the health, target, and assessment API endpoints
 
 ```text
 frontend/  React + TypeScript + Vite (localhost:5173)
@@ -50,6 +50,9 @@ backend/data/intelligent_web_security.db  SQLite prototype database
 │   ├── package.json
 │   ├── src/
 │   │   ├── App.tsx
+│   │   ├── api.ts
+│   │   ├── api.test.ts
+│   │   ├── App.test.tsx
 │   │   ├── index.css
 │   │   └── main.tsx
 │   ├── tsconfig.json
@@ -75,6 +78,13 @@ npm run dev
 ```
 
 Vite serves the development frontend at `http://localhost:5173` by default. Copy `.env.example` to `.env.local` only if you need to override the API URL; the default is `http://localhost:8000`.
+
+The frontend lets you save target name/URL metadata, select a target, create and view its assessments, and start an assessment that is still pending. Saving or starting only changes backend metadata; the frontend never sends requests to a URL entered as a target. Run the frontend tests from `frontend/` with:
+
+```powershell
+npm test
+npm run build
+```
 
 ## Backend setup
 
