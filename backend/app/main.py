@@ -1,17 +1,8 @@
-from contextlib import asynccontextmanager
-
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from app.database import database_is_available, initialize_database
+from app.database import database_is_available
 
-
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    initialize_database()
-    yield
-
-
-app = FastAPI(title="Intelligent Web Security API", lifespan=lifespan)
+app = FastAPI(title="Intelligent Web Security API")
 
 app.add_middleware(
     CORSMiddleware,

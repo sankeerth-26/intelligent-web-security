@@ -4,13 +4,14 @@ An AI-driven system intended to support authorized security assessment of web ap
 
 ## Current status
 
-Stage 1C establishes the initial frontend, backend, local REST connection, and SQLite database foundation. The schema currently contains only a minimal `system_checks` proof table. Vulnerability scanning, reconnaissance, penetration testing, AI/ML analysis, authentication, and reporting are future stages and are not implemented.
+Stage 1C establishes the initial frontend, backend, local REST connection, and SQLite data foundation. Alembic manages schema changes. The initial application schema contains target applications and assessments, alongside the retained `system_checks` proof table. Vulnerability scanning, reconnaissance, penetration testing, AI/ML analysis, authentication, and reporting are future stages and are not implemented.
 
 ## Architecture
 
 - **Frontend:** React, TypeScript, and Vite
 - **Backend:** Python and FastAPI
 - **Prototype database:** SQLite, accessed through SQLAlchemy
+- **Schema migrations:** Alembic
 - **Communication:** JSON over REST; the frontend checks `GET /api/health`
 
 ```text
@@ -31,8 +32,16 @@ backend/data/intelligent_web_security.db  SQLite prototype database
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── database.py
+│   │   ├── models.py
 │   │   └── main.py
+│   ├── alembic.ini
 │   ├── .env.example
+│   ├── migrations/
+│   │   ├── env.py
+│   │   ├── script.py.mako
+│   │   └── versions/
+│   │       ├── 0001_system_checks_baseline.py
+│   │       └── 0002_initial_application_schema.py
 │   └── requirements.txt
 ├── frontend/
 │   ├── .env.example
@@ -76,6 +85,7 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+python -m alembic upgrade head
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
@@ -89,7 +99,13 @@ The local SQLite file defaults to `backend/data/intelligent_web_security.db`. Se
 $env:DATABASE_URL = "sqlite:///./data/intelligent_web_security.db"
 ```
 
-`backend/.env.example` contains the same safe local example. The application reads `DATABASE_URL` from the process environment. On startup, SQLAlchemy creates the `system_checks` table and ensures one proof record with status `ok` exists. The schema is intentionally minimal; project-specific tables will be designed in later stages.
+`backend/.env.example` contains the same safe local example. The application reads `DATABASE_URL` from the process environment. Use `python -m alembic upgrade head` to create or update the schema. Alembic is the authoritative schema migration mechanism; application startup does not call `create_all()`.
+
+For a fresh developer database, create the virtual environment, install requirements, set `DATABASE_URL` if the default is unsuitable, and run `python -m alembic upgrade head` from `backend/`. This applies migration 001 (`system_checks`) and migration 002 (the application tables).
+
+For an existing Stage 1C-1 database that has not yet been versioned, first confirm that its `system_checks` table matches migration 001 and retain its data. Then run `python -m alembic stamp 0001_system_checks` once to record the baseline without recreating the table, followed by `python -m alembic upgrade head`. Databases already managed by Alembic need only `python -m alembic upgrade head`.
+
+The current domain tables are `target_applications` (`id`, `name`, `base_url`, `created_at`) and `assessments` (`id`, `target_application_id`, `status`, `created_at`, `started_at`, `completed_at`). Each assessment belongs to one target; one target can have multiple assessments. Assessment status is constrained to `pending`, `running`, `completed`, or `failed`. The `system_checks` table remains as a database proof table. No security scan or vulnerability data is stored yet.
 
 Check database connectivity at `GET http://localhost:8000/api/health/db`, which returns `{"status":"ok","database":"connected"}` when the database responds. The existing `/api/health` response remains unchanged.
 

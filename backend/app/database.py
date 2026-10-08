@@ -1,12 +1,13 @@
-"""SQLite engine, session factory, and minimal database proof model."""
+"""Environment-driven SQLite engine and session factory."""
 
 import os
 from pathlib import Path
+from typing import Any
 
-from sqlalchemy import Integer, String, create_engine, select, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DATABASE_PATH = BACKEND_DIR / "data" / "intelligent_web_security.db"
@@ -32,31 +33,17 @@ engine = create_engine(database_url, connect_args=connect_args)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
+@event.listens_for(engine, "connect")
+def enable_sqlite_foreign_keys(
+    dbapi_connection: Any, _connection_record: Any
+) -> None:
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
 class Base(DeclarativeBase):
     pass
-
-
-class SystemCheck(Base):
-    """Minimal table used to prove ORM creation and persistence work."""
-
-    __tablename__ = "system_checks"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    status: Mapped[str] = mapped_column(String(32), nullable=False)
-
-
-def initialize_database() -> SystemCheck:
-    """Create the schema and ensure one readable proof record exists."""
-    Base.metadata.create_all(bind=engine)
-
-    with SessionLocal() as session:
-        record = session.scalar(select(SystemCheck).order_by(SystemCheck.id).limit(1))
-        if record is None:
-            record = SystemCheck(status="ok")
-            session.add(record)
-            session.commit()
-            session.refresh(record)
-        return record
 
 
 def database_is_available() -> bool:
