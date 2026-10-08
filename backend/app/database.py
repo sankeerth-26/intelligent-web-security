@@ -1,13 +1,14 @@
 """Environment-driven SQLite engine and session factory."""
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DATABASE_PATH = BACKEND_DIR / "data" / "intelligent_web_security.db"
@@ -44,6 +45,12 @@ def enable_sqlite_foreign_keys(
 
 class Base(DeclarativeBase):
     pass
+
+
+def get_db() -> Iterator[Session]:
+    """Provide one SQLAlchemy session for the duration of a request."""
+    with SessionLocal() as session:
+        yield session
 
 
 def database_is_available() -> bool:

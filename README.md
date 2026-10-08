@@ -109,6 +109,39 @@ The current domain tables are `target_applications` (`id`, `name`, `base_url`, `
 
 Check database connectivity at `GET http://localhost:8000/api/health/db`, which returns `{"status":"ok","database":"connected"}` when the database responds. The existing `/api/health` response remains unchanged.
 
+### Target and assessment metadata API
+
+Stage 1C-3 provides these persistence-only endpoints:
+
+| Method | Path | Result |
+| --- | --- | --- |
+| `POST` | `/api/targets` | Create a target metadata record (`201`) |
+| `GET` | `/api/targets` | List target records |
+| `GET` | `/api/targets/{target_id}` | Retrieve one target (`404` if missing) |
+| `POST` | `/api/targets/{target_id}/assessments` | Create a pending assessment (`201`, empty body) |
+| `GET` | `/api/targets/{target_id}/assessments` | List a target's assessments |
+| `GET` | `/api/assessments/{assessment_id}` | Retrieve one assessment (`404` if missing) |
+
+Example PowerShell requests from a terminal while the backend is running:
+
+```powershell
+$target = Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/targets `
+  -ContentType "application/json" `
+  -Body '{"name":"Example","base_url":"https://example.com"}'
+
+Invoke-RestMethod -Method Get -Uri http://localhost:8000/api/targets
+Invoke-RestMethod -Method Get -Uri "http://localhost:8000/api/targets/$($target.id)"
+
+$assessment = Invoke-RestMethod -Method Post `
+  -Uri "http://localhost:8000/api/targets/$($target.id)/assessments"
+Invoke-RestMethod -Method Get `
+  -Uri "http://localhost:8000/api/targets/$($target.id)/assessments"
+Invoke-RestMethod -Method Get `
+  -Uri "http://localhost:8000/api/assessments/$($assessment.id)"
+```
+
+Target names and URLs are trimmed at their boundaries; target URLs must be absolute HTTP or HTTPS URLs with a hostname. Assessment creation accepts no body and assigns `pending` status with server-generated timestamps. These endpoints only store and return metadata: they never contact the supplied target URL or start an assessment scan.
+
 ## Frontend/backend connection
 
 The frontend requests the health endpoint on page load and every five seconds. It displays **Backend Connected** when it receives the expected successful JSON response, and **Backend Disconnected** when the request fails or returns an unexpected response. FastAPI permits the local Vite origins `http://localhost:5173` and `http://127.0.0.1:5173` through development-only CORS settings.

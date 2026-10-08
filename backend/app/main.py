@@ -1,15 +1,43 @@
-from fastapi import FastAPI, HTTPException
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Path, Request
 from fastapi.middleware.cors import CORSMiddleware
-from app.database import database_is_available
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.database import database_is_available, get_db
+from app.models import Assessment, TargetApplication
+from app.schemas import AssessmentRead, TargetCreate, TargetRead
 
 app = FastAPI(title="Intelligent Web Security API")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(
+    _request: Request, _exc: SQLAlchemyError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An unexpected database error occurred"},
+    )
+
+
+async def require_empty_body(request: Request) -> None:
+    if await request.body():
+        raise HTTPException(status_code=422, detail="Request body must be empty")
+
+
+DbSession = Annotated[Session, Depends(get_db)]
+EmptyBody = Annotated[None, Depends(require_empty_body)]
 
 
 @app.get("/api/health")
@@ -25,3 +53,73 @@ async def database_health() -> dict[str, str]:
             detail={"status": "error", "database": "unavailable"},
         )
     return {"status": "ok", "database": "connected"}
+
+
+@app.post("/api/targets", response_model=TargetRead, status_code=201)
+def create_target(payload: TargetCreate, session: DbSession) -> TargetApplication:
+    target = TargetApplication(name=payload.name, base_url=payload.base_url)
+    session.add(target)
+    session.commit()
+    session.refresh(target)
+    return target
+
+
+@app.get("/api/targets", response_model=list[TargetRead])
+def list_targets(session: DbSession) -> list[TargetApplication]:
+    statement = select(TargetApplication).order_by(TargetApplication.id)
+    return list(session.scalars(statement))
+
+
+@app.get("/api/targets/{target_id}", response_model=TargetRead)
+def get_target(
+    target_id: Annotated[int, Path(gt=0)], session: DbSession
+) -> TargetApplication:
+    target = session.get(TargetApplication, target_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Target not found")
+    return target
+
+
+@app.post(
+    "/api/targets/{target_id}/assessments",
+    response_model=AssessmentRead,
+    status_code=201,
+)
+def create_assessment(
+    target_id: Annotated[int, Path(gt=0)],
+    session: DbSession,
+    _empty_body: EmptyBody,
+) -> Assessment:
+    if session.get(TargetApplication, target_id) is None:
+        raise HTTPException(status_code=404, detail="Target not found")
+    assessment = Assessment(target_application_id=target_id, status="pending")
+    session.add(assessment)
+    session.commit()
+    session.refresh(assessment)
+    return assessment
+
+
+@app.get(
+    "/api/targets/{target_id}/assessments", response_model=list[AssessmentRead]
+)
+def list_assessments(
+    target_id: Annotated[int, Path(gt=0)], session: DbSession
+) -> list[Assessment]:
+    if session.get(TargetApplication, target_id) is None:
+        raise HTTPException(status_code=404, detail="Target not found")
+    statement = (
+        select(Assessment)
+        .where(Assessment.target_application_id == target_id)
+        .order_by(Assessment.id)
+    )
+    return list(session.scalars(statement))
+
+
+@app.get("/api/assessments/{assessment_id}", response_model=AssessmentRead)
+def get_assessment(
+    assessment_id: Annotated[int, Path(gt=0)], session: DbSession
+) -> Assessment:
+    assessment = session.get(Assessment, assessment_id)
+    if assessment is None:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    return assessment
