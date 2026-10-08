@@ -4,7 +4,7 @@ An AI-driven system intended to support authorized security assessment of web ap
 
 ## Project status
 
-Stage 1D is complete: the frontend integrates with the target and assessment persistence APIs. Stage 1E is the current team workflow and reproducibility milestone. Alembic manages the existing SQLite schema, which contains target applications and assessments alongside the retained `system_checks` proof table. Vulnerability scanning, reconnaissance, penetration testing, AI/ML analysis, authentication, and reporting are future stages and are not implemented.
+Stage 1 is complete, including the repository and application foundations, database and API workflows, frontend integration, team workflow, and final integration verification. Alembic manages the existing SQLite schema, which contains target applications and assessments alongside the retained `system_checks` proof table. Vulnerability scanning, reconnaissance, penetration testing, AI/ML analysis, authentication, and reporting are future stages and are not implemented.
 
 ## Architecture
 
@@ -61,7 +61,6 @@ backend/data/intelligent_web_security.db  SQLite prototype database
 │   │   ├── index.css
 │   │   └── main.tsx
 │   ├── .gitignore
-│   ├── package.json
 │   ├── tsconfig.json
 │   └── vite.config.ts
 ├── CONTRIBUTING.md
