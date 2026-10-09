@@ -7,6 +7,8 @@ import re
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from app.authorization.contracts import AuthorizationGrantDenied
+from app.authorization.provider import AssessmentGrantProvider
 from app.execution.contracts import (
     ExecutionFailure,
     ExecutionRequest,
@@ -32,7 +34,7 @@ from .contracts import (
     TransportResponse,
 )
 from .policy import AuthorizationPolicy, DestinationSafetyPolicy
-from .transport import ReconnaissanceTransport
+from .transport import AddressResolver, ReconnaissanceTransport
 
 
 _RESULT_KEYS = frozenset(
@@ -211,19 +213,52 @@ class ReconnaissanceExecutor:
         self,
         transport: ReconnaissanceTransport,
         *,
+        grant_provider: AssessmentGrantProvider,
+        resolver: AddressResolver,
         authorization_policy: AuthorizationPolicy | None = None,
         destination_policy: DestinationSafetyPolicy | None = None,
     ) -> None:
         self._transport = transport
+        self._grant_provider = grant_provider
+        self._resolver = resolver
         self._authorization_policy = authorization_policy or AuthorizationPolicy()
         self._destination_policy = destination_policy or DestinationSafetyPolicy()
 
     async def run(self, request: ReconnaissanceRequest) -> ReconnaissanceResult:
         try:
-            self._authorization_policy.authorize(request.target, request.authorization)
-            self._destination_policy.validate(request.target, request.resolved_addresses)
+            grant = self._grant_provider.derive(
+                target_application_id=request.target_id,
+                assessment_id=request.assessment_id,
+                approval_id=request.approval_id,
+            )
+            # The request can select IDs, but the provider's stored target is
+            # the sole target value passed into policy and later execution.
+            if request.target.scope_key() != grant.target.scope_key():
+                raise ReconnaissancePolicyError(ReconErrorCode.SCOPE_DENIED)
+            self._authorization_policy.authorize(
+                grant.target,
+                grant,
+                target_application_id=request.target_id,
+                assessment_id=request.assessment_id,
+                now=grant.derived_at,
+            )
         except ReconnaissancePolicyError as exc:
             return _policy_failure_result(request, exc.code)
+        except AuthorizationGrantDenied as exc:
+            return _policy_failure_result(
+                request,
+                ReconErrorCode.SCOPE_DENIED
+                if exc.scope_denied
+                else ReconErrorCode.AUTHORIZATION_DENIED,
+            )
+
+        try:
+            resolved_addresses = await self._resolver.resolve(grant.target)
+            self._destination_policy.validate(grant.target, resolved_addresses)
+        except ReconnaissancePolicyError as exc:
+            return _policy_failure_result(request, exc.code)
+        except Exception:
+            return _policy_failure_result(request, ReconErrorCode.TRANSPORT_ERROR)
 
         adapter = _Stage2AReconExecutor(request, self._transport, request.limits)
         stage = StageDefinition(
@@ -234,7 +269,7 @@ class ReconnaissanceExecutor:
         execution_request = ExecutionRequest(
             assessment_id=request.assessment_id,
             target_id=request.target_id,
-            target_url=request.target.original_url,
+            target_url=grant.target.original_url,
             stage=stage,
             timeout_seconds=min(request.timeout_seconds, DEFAULT_MAX_TIMEOUT_SECONDS),
             correlation_id=request.correlation_id or None,
@@ -245,7 +280,11 @@ class ReconnaissanceExecutor:
                 max_timeout_seconds=DEFAULT_MAX_TIMEOUT_SECONDS,
             ).run(
                 execution_request,
-                authorization_context=TrustedAuthorizationContext(request.target),
+                authorization_context=TrustedAuthorizationContext(
+                    target_application_id=grant.target_application_id,
+                    assessment_id=grant.assessment_id,
+                    scope=grant.target,
+                ),
             )
         except Exception:
             # Unexpected orchestration exceptions return only a stable error code.

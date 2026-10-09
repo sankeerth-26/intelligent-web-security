@@ -20,6 +20,9 @@ class ScopePolicy(Protocol):
         self,
         target: NormalizedTarget,
         context: TrustedAuthorizationContext | None,
+        *,
+        target_application_id: int,
+        assessment_id: int,
     ) -> None: ...
 
 
@@ -35,6 +38,14 @@ class DefaultDenyScopePolicy:
         self,
         target: NormalizedTarget,
         context: TrustedAuthorizationContext | None,
+        *,
+        target_application_id: int,
+        assessment_id: int,
     ) -> None:
-        if context is None or context.scope.scope_key() != target.scope_key():
+        if (
+            context is None
+            or context.target_application_id != target_application_id
+            or context.assessment_id != assessment_id
+            or context.scope.scope_key() != target.scope_key()
+        ):
             raise ScopeDenied()

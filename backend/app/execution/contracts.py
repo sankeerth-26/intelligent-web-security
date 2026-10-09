@@ -151,13 +151,27 @@ class ExecutionRequest:
 
 @dataclass(frozen=True, slots=True)
 class TrustedAuthorizationContext:
-    """Scope supplied by a trusted internal caller, never by an HTTP body.
+    """Identity-bound scope supplied by an internal grant provider.
 
-    The trust boundary is the injection point. Constructing this value does not
-    prove authorization and this package does not expose a public grant API.
+    The context is not unforgeable and does not prove identity or consent.
+    Application wiring must source it from the internal grant provider; it is
+    never accepted from an HTTP request body.
     """
 
+    target_application_id: int
+    assessment_id: int
     scope: NormalizedTarget = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.target_application_id) is not int
+            or self.target_application_id <= 0
+            or type(self.assessment_id) is not int
+            or self.assessment_id <= 0
+        ):
+            raise ValueError("Trusted authorization IDs must be positive integers.")
+        if not isinstance(self.scope, NormalizedTarget):
+            raise ValueError("Trusted authorization requires a normalized target.")
 
 
 JSONScalar: TypeAlias = None | bool | int | float | str

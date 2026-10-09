@@ -15,7 +15,6 @@ from .contracts import (
     ReconnaissanceWarningCode,
     RequestBudget,
     RequestLimits,
-    TrustedReconnaissanceAuthorization,
     TransportResponse,
 )
 from .executor import ReconnaissanceExecutor
@@ -24,10 +23,15 @@ from .policy import (
     DestinationSafetyPolicy,
     ReconnaissancePolicyError,
 )
-from .transport import FakeReconnaissanceTransport, ReconnaissanceTransport
+from .transport import (
+    AddressResolver,
+    FakeReconnaissanceTransport,
+    ReconnaissanceTransport,
+)
 
 __all__ = [
     "ALLOWED_METADATA_HEADERS",
+    "AddressResolver",
     "AuthorizationPolicy",
     "DEFAULT_LIMITS",
     "DestinationSafetyPolicy",
@@ -43,5 +47,4 @@ __all__ = [
     "RequestBudget",
     "RequestLimits",
     "TransportResponse",
-    "TrustedReconnaissanceAuthorization",
 ]

@@ -77,7 +77,12 @@ class ExecutionRunner:
         except TargetNormalizationError as exc:
             raise ExecutionRejected(ExecutionErrorCode.INVALID_TARGET) from exc
 
-        self._scope_policy.authorize(target, authorization_context)
+        self._scope_policy.authorize(
+            target,
+            authorization_context,
+            target_application_id=request.target_id,
+            assessment_id=request.assessment_id,
+        )
 
         execution_id = uuid4()
         correlation_id = request.correlation_id or str(uuid4())

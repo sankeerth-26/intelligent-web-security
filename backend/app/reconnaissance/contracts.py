@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import Mapping, TypeAlias
 from uuid import UUID
 
+from app.authorization.contracts import DerivedAssessmentGrant
 from app.execution.contracts import ExecutionStatus
 from app.execution.target import NormalizedTarget
 
@@ -124,57 +125,15 @@ class RequestBudget:
 
 
 @dataclass(frozen=True, slots=True)
-class TrustedReconnaissanceAuthorization:
-    """Internally injected scope metadata, not authentication or proof of consent.
-
-    ``authorization_reference`` and ``provenance`` are audit references from a
-    future trusted caller. Their presence does not verify identity or ownership.
-    """
-
-    allowed_scheme: str
-    canonical_hostname: str
-    allowed_ports: frozenset[int]
-    allowed_path_prefix: str
-    expires_at: datetime
-    authorization_reference: str
-    provenance: str
-
-    def __post_init__(self) -> None:
-        scheme = self.allowed_scheme.lower()
-        if scheme not in {"http", "https"}:
-            raise ValueError("Authorization scheme must be HTTP or HTTPS.")
-        if not self.canonical_hostname or not self.allowed_ports:
-            raise ValueError("Authorization must include a hostname and allowed port.")
-        if any(not 1 <= port <= 65535 for port in self.allowed_ports):
-            raise ValueError("Authorization contains an invalid port.")
-        if (
-            not self.allowed_path_prefix.startswith("/")
-            or "?" in self.allowed_path_prefix
-            or "#" in self.allowed_path_prefix
-            or "\\" in self.allowed_path_prefix
-        ):
-            raise ValueError("Authorization path scope must be an absolute path.")
-        if self.expires_at.tzinfo is None or self.expires_at.utcoffset() is None:
-            raise ValueError("Authorization expiry must be timezone-aware.")
-        if not _SAFE_TOKEN.fullmatch(self.authorization_reference) or not _SAFE_TOKEN.fullmatch(
-            self.provenance
-        ):
-            raise ValueError("Authorization audit references must be safe identifiers.")
-        object.__setattr__(self, "allowed_scheme", scheme)
-        object.__setattr__(self, "allowed_ports", frozenset(self.allowed_ports))
-
-
-@dataclass(frozen=True, slots=True)
 class ReconnaissanceRequest:
     assessment_id: int
     target_id: int
     target: NormalizedTarget = field(repr=False)
-    authorization: TrustedReconnaissanceAuthorization | None = field(repr=False)
+    approval_id: str
     stage_name: str = "recon_metadata"
     stage_version: str = "1"
     timeout_seconds: float = 10.0
     limits: RequestLimits = DEFAULT_LIMITS
-    resolved_addresses: tuple[str, ...] = ()
     correlation_id: str = ""
 
     def __post_init__(self) -> None:
@@ -184,13 +143,12 @@ class ReconnaissanceRequest:
             self.stage_version
         ):
             raise ValueError("Stage name and version must be safe identifiers.")
+        if not _SAFE_TOKEN.fullmatch(self.approval_id):
+            raise ValueError("Approval ID must be a safe identifier.")
         if not math.isfinite(self.timeout_seconds) or not 0 < self.timeout_seconds <= MAX_EXECUTION_SECONDS:
             raise ValueError("Execution timeout exceeds the approved runner bound.")
         if self.correlation_id and not _SAFE_TOKEN.fullmatch(self.correlation_id):
             raise ValueError("Correlation ID must be a safe identifier.")
-        object.__setattr__(self, "resolved_addresses", tuple(self.resolved_addresses))
-
-
 JSONScalar: TypeAlias = None | bool | int | float | str
 JSONValue: TypeAlias = JSONScalar | tuple["JSONValue", ...] | Mapping[str, "JSONValue"]
 

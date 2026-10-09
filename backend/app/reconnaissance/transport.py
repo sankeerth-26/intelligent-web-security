@@ -15,6 +15,12 @@ class ReconnaissanceTransport(Protocol):
     ) -> TransportResponse: ...
 
 
+class AddressResolver(Protocol):
+    """Injected address evidence source; no resolver implementation is provided."""
+
+    async def resolve(self, target: NormalizedTarget) -> tuple[str, ...]: ...
+
+
 class FakeReconnaissanceTransport:
     """Local deterministic transport used by tests; it never opens a connection."""
 

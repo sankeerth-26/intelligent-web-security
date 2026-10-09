@@ -51,6 +51,16 @@ def make_request(
     )
 
 
+def _trusted_context(
+    request: ExecutionRequest, scope=None
+) -> TrustedAuthorizationContext:
+    return TrustedAuthorizationContext(
+        target_application_id=request.target_id,
+        assessment_id=request.assessment_id,
+        scope=scope or normalize_target_url(request.target_url),
+    )
+
+
 @pytest.mark.parametrize(
     ("current", "requested"),
     [
@@ -239,9 +249,7 @@ def test_runner_returns_immutable_success_result_and_structured_events(caplog) -
     result = asyncio.run(
         ExecutionRunner(SuccessfulExecutor()).run(
             request,
-            authorization_context=TrustedAuthorizationContext(
-                normalize_target_url(request.target_url)
-            ),
+            authorization_context=_trusted_context(request),
         )
     )
 
@@ -284,8 +292,8 @@ def test_scope_defaults_to_deny_and_does_not_invoke_executor() -> None:
 def test_injected_trusted_scope_can_approve_exact_normalized_target() -> None:
     executor = CountingExecutor(ExecutorOutput(data={"outcome": "local"}))
     request = make_request("https://EXAMPLE.test/path")
-    trusted_context = TrustedAuthorizationContext(
-        normalize_target_url("https://example.test:443/path")
+    trusted_context = _trusted_context(
+        request, normalize_target_url("https://example.test:443/path")
     )
 
     result = asyncio.run(
@@ -301,8 +309,8 @@ def test_injected_trusted_scope_can_approve_exact_normalized_target() -> None:
 def test_scope_mismatch_is_denied_before_executor_invocation() -> None:
     executor = CountingExecutor()
     request = make_request("https://example.test/allowed")
-    trusted_context = TrustedAuthorizationContext(
-        normalize_target_url("https://example.test/different")
+    trusted_context = _trusted_context(
+        request, normalize_target_url("https://example.test/different")
     )
 
     with pytest.raises(ScopeDenied):
@@ -314,14 +322,33 @@ def test_scope_mismatch_is_denied_before_executor_invocation() -> None:
     assert executor.calls == 0
 
 
+@pytest.mark.parametrize(
+    ("context_target_id", "context_assessment_id"),
+    [(9, 17), (8, 18)],
+)
+def test_trusted_context_cannot_be_reused_for_another_target_or_assessment(
+    context_target_id: int, context_assessment_id: int
+) -> None:
+    executor = CountingExecutor()
+    request = make_request()
+    trusted = TrustedAuthorizationContext(
+        target_application_id=context_target_id,
+        assessment_id=context_assessment_id,
+        scope=normalize_target_url(request.target_url),
+    )
+    with pytest.raises(ScopeDenied):
+        asyncio.run(
+            ExecutionRunner(executor).run(request, authorization_context=trusted)
+        )
+    assert executor.calls == 0
+
+
 def test_runner_converts_typed_executor_failure_to_safe_terminal_result() -> None:
     request = make_request()
     result = asyncio.run(
         ExecutionRunner(TypedFailureExecutor()).run(
             request,
-            authorization_context=TrustedAuthorizationContext(
-                normalize_target_url(request.target_url)
-            ),
+            authorization_context=_trusted_context(request),
         )
     )
 
@@ -337,9 +364,7 @@ def test_runner_sanitizes_unexpected_executor_exception(caplog) -> None:
     result = asyncio.run(
         ExecutionRunner(UnexpectedFailureExecutor()).run(
             request,
-            authorization_context=TrustedAuthorizationContext(
-                normalize_target_url(request.target_url)
-            ),
+            authorization_context=_trusted_context(request),
         )
     )
 
@@ -361,9 +386,7 @@ def test_runner_returns_timed_out_terminal_result() -> None:
     result = asyncio.run(
         ExecutionRunner(SlowExecutor()).run(
             request,
-            authorization_context=TrustedAuthorizationContext(
-                normalize_target_url(request.target_url)
-            ),
+            authorization_context=_trusted_context(request),
         )
     )
 
@@ -379,9 +402,7 @@ def test_runner_timeout_cancels_cooperative_executor_without_lingering_work() ->
     result = asyncio.run(
         ExecutionRunner(executor).run(
             request,
-            authorization_context=TrustedAuthorizationContext(
-                normalize_target_url(request.target_url)
-            ),
+            authorization_context=_trusted_context(request),
         )
     )
 
@@ -403,9 +424,7 @@ def test_executor_timeout_error_is_a_sanitized_failure_not_runner_timeout(caplog
     result = asyncio.run(
         ExecutionRunner(TimeoutErrorExecutor()).run(
             request,
-            authorization_context=TrustedAuthorizationContext(
-                normalize_target_url(request.target_url)
-            ),
+            authorization_context=_trusted_context(request),
         )
     )
 
@@ -432,9 +451,7 @@ def test_result_data_accepts_json_primitives_and_recursively_freezes_containers(
     result = asyncio.run(
         ExecutionRunner(CountingExecutor(output)).run(
             request,
-            authorization_context=TrustedAuthorizationContext(
-                normalize_target_url(request.target_url)
-            ),
+            authorization_context=_trusted_context(request),
         )
     )
 
@@ -473,9 +490,7 @@ def test_runner_rejects_executor_data_outside_stage_allowlist() -> None:
     result = asyncio.run(
         ExecutionRunner(executor).run(
             request,
-            authorization_context=TrustedAuthorizationContext(
-                normalize_target_url(request.target_url)
-            ),
+            authorization_context=_trusted_context(request),
         )
     )
 
@@ -487,13 +502,14 @@ def test_runner_rejects_executor_data_outside_stage_allowlist() -> None:
 
 def test_runner_rejects_invalid_target_without_creating_execution() -> None:
     executor = CountingExecutor()
+    request = make_request("file:///etc/passwd")
 
     with pytest.raises(ExecutionRejected) as caught:
         asyncio.run(
             ExecutionRunner(executor).run(
-                make_request("file:///etc/passwd"),
-                authorization_context=TrustedAuthorizationContext(
-                    normalize_target_url("https://example.test/")
+                request,
+                authorization_context=_trusted_context(
+                    request, normalize_target_url("https://example.test/")
                 ),
             )
         )
@@ -504,13 +520,14 @@ def test_runner_rejects_invalid_target_without_creating_execution() -> None:
 
 def test_runner_enforces_configured_maximum_timeout() -> None:
     executor = CountingExecutor()
+    request = make_request(timeout_seconds=0.1)
 
     with pytest.raises(ExecutionRejected) as caught:
         asyncio.run(
             ExecutionRunner(executor, max_timeout_seconds=0.05).run(
-                make_request(timeout_seconds=0.1),
-                authorization_context=TrustedAuthorizationContext(
-                    normalize_target_url("https://example.test/path")
+                request,
+                authorization_context=_trusted_context(
+                    request, normalize_target_url("https://example.test/path")
                 ),
             )
         )
@@ -543,4 +560,9 @@ def test_scope_policy_implementation_is_explicitly_default_deny() -> None:
     target = normalize_target_url(request.target_url)
 
     with pytest.raises(ScopeDenied):
-        DefaultDenyScopePolicy().authorize(target, None)
+        DefaultDenyScopePolicy().authorize(
+            target,
+            None,
+            target_application_id=request.target_id,
+            assessment_id=request.assessment_id,
+        )
