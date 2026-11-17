@@ -66,10 +66,34 @@ class AssessmentRead(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+    outcome: str | None = None
+    error_code: str | None = None
 
     @field_serializer("created_at", "started_at", "completed_at")
     def serialize_timestamps(self, value: datetime | None) -> datetime | None:
         return _as_utc(value) if value is not None else None
+
+
+class FindingRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    assessment_id: int
+    finding_id: str
+    rule_id: str
+    target_path: str
+    affected_component: str
+    status: str
+    confidence: str
+    title: str
+    category: str
+    remediation_reference: str
+    evidence: str | None = None
+    created_at: datetime
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> datetime:
+        return _as_utc(value)
 
 
 def _as_utc(value: datetime) -> datetime:

@@ -1,17 +1,39 @@
+from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Path, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.assessment_runner import AssessmentRunner, create_default_assessment_runner
 from app.database import database_is_available, get_db
-from app.models import Assessment, TargetApplication, utc_now
-from app.schemas import AssessmentRead, TargetCreate, TargetRead
+from app.models import (
+    Assessment,
+    TargetApplication,
+    VulnerabilityFindingRecord,
+    utc_now,
+)
+from app.schemas import (
+    AssessmentRead,
+    FindingRead,
+    TargetCreate,
+    TargetRead,
+)
 
-app = FastAPI(title="Intelligent Web Security API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Initialize default assessment runner during normal application startup
+    if not hasattr(app.state, "assessment_runner") or app.state.assessment_runner is None:
+        if get_db not in app.dependency_overrides:
+            app.state.assessment_runner = create_default_assessment_runner()
+    yield
+
+
+app = FastAPI(title="Intelligent Web Security API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -36,8 +58,14 @@ async def require_empty_body(request: Request) -> None:
         raise HTTPException(status_code=422, detail="Request body must be empty")
 
 
+def get_assessment_runner() -> AssessmentRunner | None:
+    return getattr(app.state, "assessment_runner", None)
+
+
 DbSession = Annotated[Session, Depends(get_db)]
 EmptyBody = Annotated[None, Depends(require_empty_body)]
+RunnerDep = Annotated[AssessmentRunner | None, Depends(get_assessment_runner)]
+
 
 
 @app.get("/api/health")
@@ -157,12 +185,32 @@ def transition_assessment(
 @app.post(
     "/api/assessments/{assessment_id}/start", response_model=AssessmentRead
 )
-def start_assessment(
+async def start_assessment(
     assessment_id: Annotated[int, Path(gt=0)],
     session: DbSession,
+    background_tasks: BackgroundTasks,
     _empty_body: EmptyBody,
+    runner: RunnerDep = None,
 ) -> Assessment:
-    return transition_assessment(
+    if runner is None:
+        if (
+            get_db in app.dependency_overrides
+            and get_assessment_runner not in app.dependency_overrides
+        ):
+            return transition_assessment(
+                assessment_id=assessment_id,
+                expected_status="pending",
+                next_status="running",
+                timestamp_field="started_at",
+                conflict_detail="Assessment cannot be started from its current state",
+                session=session,
+            )
+        raise HTTPException(
+            status_code=503,
+            detail="Assessment runner is unavailable",
+        )
+
+    assessment = transition_assessment(
         assessment_id=assessment_id,
         expected_status="pending",
         next_status="running",
@@ -170,6 +218,8 @@ def start_assessment(
         conflict_detail="Assessment cannot be started from its current state",
         session=session,
     )
+    background_tasks.add_task(runner.run_assessment, assessment_id)
+    return assessment
 
 
 @app.post(
@@ -204,3 +254,20 @@ def fail_assessment(
         conflict_detail="Assessment cannot be failed from its current state",
         session=session,
     )
+
+
+@app.get(
+    "/api/assessments/{assessment_id}/findings",
+    response_model=list[FindingRead],
+)
+def list_findings(
+    assessment_id: Annotated[int, Path(gt=0)], session: DbSession
+) -> list[VulnerabilityFindingRecord]:
+    if session.get(Assessment, assessment_id) is None:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    statement = (
+        select(VulnerabilityFindingRecord)
+        .where(VulnerabilityFindingRecord.assessment_id == assessment_id)
+        .order_by(VulnerabilityFindingRecord.id)
+    )
+    return list(session.scalars(statement))
