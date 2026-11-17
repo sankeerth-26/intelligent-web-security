@@ -99,3 +99,47 @@ footer { margin-top: 24px; color: #8a96a8; font-size: 11px; text-align: center; 
   .panel-heading { align-items: flex-start; }
   .timestamps { grid-template-columns: 1fr; gap: 9px; }
 }
+
+/* Stage 2G Reporting & Recommendation Styles */
+.risk-pill { display: inline-flex; align-items: center; width: fit-content; padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
+.risk-pill--critical { background: #ffe2e0; color: #8a1f11; }
+.risk-pill--high { background: #fff0ed; color: #a53a2b; }
+.risk-pill--medium { background: #fff6df; color: #805800; }
+.risk-pill--low { background: #eaf0ff; color: #3152b5; }
+.risk-pill--none { background: #e8f8ef; color: #187342; }
+.risk-pill--unknown { background: #f1f5f9; color: #526174; }
+
+.severity-badge { display: inline-flex; align-items: center; width: fit-content; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.severity-badge--critical { background: #ffe2e0; color: #8a1f11; }
+.severity-badge--high { background: #fff0ed; color: #a53a2b; }
+.severity-badge--medium { background: #fff6df; color: #805800; }
+.severity-badge--low { background: #eaf0ff; color: #3152b5; }
+.severity-badge--informational { background: #f1f5f9; color: #526174; }
+
+.confidence-badge { display: inline-flex; align-items: center; width: fit-content; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+.confidence-badge--high { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
+.confidence-badge--medium { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+.confidence-badge--low { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+
+.report-container { margin-top: 16px; padding: 18px; border: 1px solid #d5dfed; border-radius: 12px; background: #fafcff; }
+.report-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.report-title-group { display: flex; align-items: center; gap: 10px; }
+.report-desc { margin: 8px 0 14px; color: #475569; font-size: 13px; line-height: 1.5; }
+.report-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.report-metric-card { padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; text-align: center; }
+.report-metric-card__value { font-size: 20px; font-weight: 800; color: #1e293b; }
+.report-metric-card__label { font-size: 11px; color: #64748b; text-transform: uppercase; margin-top: 4px; }
+
+.report-findings-list, .report-recommendations-list { display: grid; gap: 14px; margin: 12px 0 0; padding: 0; list-style: none; }
+.report-recommendations-section { margin-top: 20px; }
+.report-finding-card { padding: 14px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; }
+.report-finding-card__header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.report-finding-card__title { margin: 0; font-size: 14px; font-weight: 700; color: #1e293b; }
+.report-finding-card__meta { display: flex; gap: 6px; align-items: center; }
+.report-remediation-box { margin-top: 10px; padding: 12px; border-left: 3px solid #365ed8; border-radius: 0 8px 8px 0; background: #f8fafc; font-size: 12px; }
+.report-remediation-box h5 { margin: 0 0 6px; font-size: 12px; font-weight: 700; color: #1e293b; }
+.report-remediation-box pre { margin: 6px 0; padding: 8px 10px; border-radius: 6px; background: #0f172a; color: #f8fafc; font-size: 11px; overflow-x: auto; }
+.report-caveats { margin-top: 6px; color: #b45309; font-size: 11px; }
+
+.advisory-notice-box { margin-top: 16px; padding: 12px 14px; border: 1px solid #fed7aa; border-radius: 8px; background: #fffbeb; color: #9a3412; font-size: 11px; line-height: 1.5; }
+.advisory-notice-box strong { display: block; margin-bottom: 2px; }

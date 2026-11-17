@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   getAssessments: vi.fn(),
   createAssessment: vi.fn(),
   startAssessment: vi.fn(),
+  getAssessmentReport: vi.fn(),
 }))
 
 vi.mock('./api', async (importOriginal) => {
@@ -263,5 +264,91 @@ describe('target and assessment workspace', () => {
 
     resolveStart(assessment(10, 'running'))
     await waitFor(() => expect(screen.getByText('Running')).not.toBeNull())
+  })
+
+  it('renders View report button for completed assessments and displays report details', async () => {
+    const user = userEvent.setup()
+    api.getAssessments.mockResolvedValue([assessment(10, 'completed')])
+    const mockReport = {
+      report_id: 'report_10_1_20261117',
+      assessment_id: 10,
+      target_id: 1,
+      target_name: 'Example target',
+      target_base_url: 'https://example.test',
+      status: 'completed',
+      outcome: 'findings_detected',
+      error_code: null,
+      generated_at: '2026-10-08T10:05:00Z',
+      summary: {
+        overall_risk: 'high',
+        risk_description: 'High-priority security vulnerabilities were detected.',
+        total_findings: 1,
+        severity_counts: { critical: 0, high: 1, medium: 0, low: 0, informational: 0 },
+        category_counts: { header_security: 1 },
+      },
+      findings: [
+        {
+          id: 1,
+          finding_id: 'f-1',
+          rule_id: 'WEB-HEADER-002',
+          title: 'Missing Content-Security-Policy',
+          category: 'header_security',
+          severity: 'high',
+          confidence: 'high',
+          affected_component: 'https://example.test/app',
+          target_path: '/app',
+          status: 'confirmed_observation',
+          evidence: { status: 'missing_header' },
+          remediation: {
+            reference: 'REM-2C/v1/WEB-HEADER-002',
+            title: 'Implement Content-Security-Policy (CSP)',
+            summary: 'Define an explicit Content-Security-Policy to mitigate XSS.',
+            configuration_example: "Content-Security-Policy: default-src 'self';",
+            verification_steps: 'Inspect response headers with curl.',
+            caveats: 'Audit inline scripts before enforcing.',
+            priority: 2,
+            severity: 'high',
+            advisory_notice: 'Human verification required.',
+          },
+        },
+      ],
+      recommendations: [],
+      advisory_notice: 'Remediation recommendations are automated technical guidance.',
+    }
+    api.getAssessmentReport.mockResolvedValue(mockReport)
+    render(<App />)
+
+    const viewReportButton = await screen.findByRole('button', { name: 'View report' })
+    expect(viewReportButton).not.toBeNull()
+
+    await user.click(viewReportButton)
+    expect(api.getAssessmentReport).toHaveBeenCalledWith(10)
+
+    expect(await screen.findByText('Security Assessment Report')).not.toBeNull()
+    expect(screen.getByText('Risk: high')).not.toBeNull()
+    expect(screen.getByText(/High-priority security vulnerabilities were detected/)).not.toBeNull()
+    expect(screen.getByText('Missing Content-Security-Policy')).not.toBeNull()
+    expect(screen.getByText(/Safety Advisory Notice/)).not.toBeNull()
+
+    // Clicking Hide report collapses the report view
+    const hideReportButton = screen.getByRole('button', { name: 'Hide report' })
+    await user.click(hideReportButton)
+    expect(screen.queryByText('Security Assessment Report')).toBeNull()
+  })
+
+  it('shows a visible error message under the assessment card when report fetch fails', async () => {
+    const user = userEvent.setup()
+    api.getAssessments.mockResolvedValue([assessment(10, 'completed')])
+    api.getAssessmentReport.mockRejectedValue(
+      new ApiError('Report generation failed for assessment 10.'),
+    )
+    render(<App />)
+
+    const viewReportButton = await screen.findByRole('button', { name: 'View report' })
+    await user.click(viewReportButton)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Report generation failed for assessment 10.')
+    expect(screen.queryByText('Security Assessment Report')).toBeNull()
   })
 })

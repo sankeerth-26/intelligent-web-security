@@ -16,8 +16,14 @@ from app.models import (
     VulnerabilityFindingRecord,
     utc_now,
 )
+from app.reporting import (
+    AssessmentInProgressError,
+    AssessmentNotFoundError,
+    ReportingService,
+)
 from app.schemas import (
     AssessmentRead,
+    AssessmentReportRead,
     FindingRead,
     TargetCreate,
     TargetRead,
@@ -271,3 +277,20 @@ def list_findings(
         .order_by(VulnerabilityFindingRecord.id)
     )
     return list(session.scalars(statement))
+
+
+@app.get(
+    "/api/assessments/{assessment_id}/report",
+    response_model=AssessmentReportRead,
+)
+def get_assessment_report(
+    assessment_id: Annotated[int, Path(gt=0)], session: DbSession
+) -> AssessmentReportRead:
+    service = ReportingService(session)
+    try:
+        report = service.generate_report(assessment_id)
+    except AssessmentNotFoundError:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    except AssessmentInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return report

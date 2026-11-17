@@ -4,6 +4,7 @@ import {
   apiBaseUrl,
   createAssessment,
   createTarget,
+  getAssessmentReport,
   getAssessments,
   getHealth,
   getTargets,
@@ -121,5 +122,34 @@ describe('frontend API helpers', () => {
     expect((caught as Error).message).toBe(
       'Unable to reach the backend. Check the connection and try again.',
     )
+  })
+
+  it('fetches assessment report from the report endpoint', async () => {
+    const mockReport = {
+      report_id: 'report_42_1_20261117',
+      assessment_id: 42,
+      target_id: 1,
+      target_name: 'Test App',
+      target_base_url: 'https://test.app',
+      status: 'completed',
+      outcome: 'findings_detected',
+      generated_at: '2026-11-17T21:45:00Z',
+      summary: {
+        overall_risk: 'high',
+        risk_description: 'High risk detected',
+        total_findings: 1,
+        severity_counts: { high: 1 },
+        category_counts: { header_security: 1 },
+      },
+      findings: [],
+      recommendations: [],
+      advisory_notice: 'Human verification required',
+    }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(mockReport))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await getAssessmentReport(42)
+    expect(result).toEqual(mockReport)
+    expect(fetchMock).toHaveBeenCalledWith(`${apiBaseUrl}/api/assessments/42/report`, undefined)
   })
 })

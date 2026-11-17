@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError,
   createAssessment,
   createTarget,
+  getAssessmentReport,
   getAssessments,
   getHealth,
   getTargets,
   startAssessment,
   type Assessment,
+  type AssessmentReport,
   type AssessmentStatus,
   type Target,
 } from './api'
@@ -59,6 +61,35 @@ export default function App() {
   const [assessmentSuccess, setAssessmentSuccess] = useState('')
   const [name, setName] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
+  const [activeReport, setActiveReport] = useState<AssessmentReport | null>(null)
+  const [loadingReportId, setLoadingReportId] = useState<number | null>(null)
+  const [reportError, setReportError] = useState<{ assessmentId: number; message: string } | null>(null)
+  const reportRequestSeqRef = useRef<number>(0)
+
+  const handleToggleReport = async (assessmentId: number) => {
+    if (activeReport?.assessment_id === assessmentId) {
+      setActiveReport(null)
+      setReportError(null)
+      return
+    }
+    const seq = ++reportRequestSeqRef.current
+    setLoadingReportId(assessmentId)
+    setReportError(null)
+    try {
+      const report = await getAssessmentReport(assessmentId)
+      if (seq === reportRequestSeqRef.current) {
+        setActiveReport(report)
+      }
+    } catch (err) {
+      if (seq === reportRequestSeqRef.current) {
+        setReportError({ assessmentId, message: errorMessage(err) })
+      }
+    } finally {
+      if (seq === reportRequestSeqRef.current) {
+        setLoadingReportId(null)
+      }
+    }
+  }
 
   const refreshTargets = useCallback(async (preferredId?: number) => {
     setTargetsLoading(true)
@@ -107,6 +138,8 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    setActiveReport(null)
+    setReportError(null)
     if (selectedTargetId === null) {
       setAssessments([])
       setAssessmentsLoading(false)
@@ -397,6 +430,136 @@ export default function App() {
                         >
                           {startingAssessmentId === assessment.id ? 'Starting…' : 'Start assessment'}
                         </button>
+                      )}
+                      {(assessment.status === 'completed' || assessment.status === 'failed') && (
+                        <button
+                          className="button button--secondary"
+                          onClick={() => void handleToggleReport(assessment.id)}
+                          disabled={loadingReportId === assessment.id}
+                        >
+                          {loadingReportId === assessment.id
+                            ? 'Loading report…'
+                            : activeReport?.assessment_id === assessment.id
+                            ? 'Hide report'
+                            : 'View report'}
+                        </button>
+                      )}
+                      {reportError?.assessmentId === assessment.id && (
+                        <p className="notice notice--error" role="alert">{reportError.message}</p>
+                      )}
+                      {activeReport?.assessment_id === assessment.id && (
+                        <div className="report-container" role="region" aria-label={`Report for Assessment #${assessment.id}`}>
+                          <div className="report-header">
+                            <div className="report-title-group">
+                              <h4>Security Assessment Report</h4>
+                              <span className={`risk-pill risk-pill--${activeReport.summary.overall_risk}`}>
+                                Risk: {activeReport.summary.overall_risk}
+                              </span>
+                            </div>
+                            <button
+                              className="text-button"
+                              onClick={() => {
+                                setActiveReport(null)
+                                setReportError(null)
+                              }}
+                            >
+                              Close
+                            </button>
+                          </div>
+
+                          <p className="report-desc">{activeReport.summary.risk_description}</p>
+
+                          <div className="report-metrics">
+                            <div className="report-metric-card">
+                              <div className="report-metric-card__value">{activeReport.summary.total_findings}</div>
+                              <div className="report-metric-card__label">Total Findings</div>
+                            </div>
+                            <div className="report-metric-card">
+                              <div className="report-metric-card__value">{activeReport.summary.severity_counts.critical || 0}</div>
+                              <div className="report-metric-card__label">Critical</div>
+                            </div>
+                            <div className="report-metric-card">
+                              <div className="report-metric-card__value">{activeReport.summary.severity_counts.high || 0}</div>
+                              <div className="report-metric-card__label">High</div>
+                            </div>
+                            <div className="report-metric-card">
+                              <div className="report-metric-card__value">{activeReport.summary.severity_counts.medium || 0}</div>
+                              <div className="report-metric-card__label">Medium</div>
+                            </div>
+                            <div className="report-metric-card">
+                              <div className="report-metric-card__value">{activeReport.summary.severity_counts.low || 0}</div>
+                              <div className="report-metric-card__label">Low</div>
+                            </div>
+                          </div>
+
+                          {activeReport.findings.length > 0 && (
+                            <>
+                              <h4>Identified Findings ({activeReport.findings.length})</h4>
+                              <ul className="report-findings-list">
+                                {activeReport.findings.map((finding) => (
+                                  <li key={finding.id} className="report-finding-card">
+                                    <div className="report-finding-card__header">
+                                      <h5 className="report-finding-card__title">{finding.title}</h5>
+                                      <div className="report-finding-card__meta">
+                                        <span className={`severity-badge severity-badge--${finding.severity}`}>
+                                          {finding.severity}
+                                        </span>
+                                        <span className={`confidence-badge confidence-badge--${finding.confidence}`}>
+                                          confidence: {finding.confidence}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <p className="field-hint">
+                                      Component: <code>{finding.affected_component}</code> | Rule: <code>{finding.rule_id}</code>
+                                    </p>
+                                    <div className="report-remediation-box">
+                                      <h5>Action: {finding.remediation.title}</h5>
+                                      <p>{finding.remediation.summary}</p>
+                                      <p className="field-hint"><strong>Verification:</strong> {finding.remediation.verification_steps}</p>
+                                      {finding.remediation.caveats && (
+                                        <p className="report-caveats"><strong>Caution:</strong> {finding.remediation.caveats}</p>
+                                      )}
+                                    </div>
+                                  </li>
+                                ))}
+                              </ul>
+                            </>
+                          )}
+
+                          {activeReport.recommendations && activeReport.recommendations.length > 0 && (
+                            <div className="report-recommendations-section">
+                              <h4>Consolidated Remediation Action Plan ({activeReport.recommendations.length})</h4>
+                              <ul className="report-recommendations-list">
+                                {activeReport.recommendations.map((rec, idx) => (
+                                  <li key={rec.reference || idx} className="report-finding-card">
+                                    <div className="report-finding-card__header">
+                                      <h5 className="report-finding-card__title">{rec.title}</h5>
+                                      <span className={`severity-badge severity-badge--${rec.severity}`}>
+                                        {rec.severity}
+                                      </span>
+                                    </div>
+                                    <p>{rec.summary}</p>
+                                    {rec.configuration_example && (
+                                      <div className="report-remediation-box">
+                                        <h5>Recommended Configuration</h5>
+                                        <pre>{rec.configuration_example}</pre>
+                                      </div>
+                                    )}
+                                    <p className="field-hint"><strong>Verification:</strong> {rec.verification_steps}</p>
+                                    {rec.caveats && (
+                                      <p className="report-caveats"><strong>Caution:</strong> {rec.caveats}</p>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          <div className="advisory-notice-box" role="note">
+                            <strong>Safety Advisory Notice:</strong>
+                            {activeReport.advisory_notice}
+                          </div>
+                        </div>
                       )}
                     </li>
                   ))}

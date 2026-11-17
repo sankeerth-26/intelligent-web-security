@@ -91,3 +91,62 @@ export function createAssessment(targetId: number): Promise<Assessment> {
 export function startAssessment(assessmentId: number): Promise<Assessment> {
   return requestJson(`/api/assessments/${assessmentId}/start`, { method: 'POST' })
 }
+
+export type SeverityLevel = 'critical' | 'high' | 'medium' | 'low' | 'informational'
+
+export type OverallRiskLevel = 'critical' | 'high' | 'medium' | 'low' | 'none' | 'unknown'
+
+export type RemediationGuidance = {
+  reference: string
+  title: string
+  summary: string
+  configuration_example: string
+  verification_steps: string
+  caveats: string
+  priority: number
+  severity: SeverityLevel
+  advisory_notice: string
+}
+
+export type ReportFinding = {
+  id: number
+  finding_id: string
+  rule_id: string
+  title: string
+  category: string
+  severity: SeverityLevel
+  confidence: string
+  affected_component: string
+  target_path: string
+  status: string
+  evidence: Record<string, unknown> | null
+  remediation: RemediationGuidance
+}
+
+export type ReportSummary = {
+  overall_risk: OverallRiskLevel
+  risk_description: string
+  total_findings: number
+  severity_counts: Record<string, number>
+  category_counts: Record<string, number>
+}
+
+export type AssessmentReport = {
+  report_id: string
+  assessment_id: number
+  target_id: number
+  target_name: string
+  target_base_url: string
+  status: AssessmentStatus
+  outcome: string | null
+  error_code: string | null
+  generated_at: string
+  summary: ReportSummary
+  findings: ReportFinding[]
+  recommendations: RemediationGuidance[]
+  advisory_notice: string
+}
+
+export function getAssessmentReport(assessmentId: number): Promise<AssessmentReport> {
+  return requestJson(`/api/assessments/${assessmentId}/report`)
+}

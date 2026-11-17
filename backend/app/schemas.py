@@ -96,6 +96,69 @@ class FindingRead(BaseModel):
         return _as_utc(value)
 
 
+class RemediationGuidanceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    reference: str
+    title: str
+    summary: str
+    configuration_example: str
+    verification_steps: str
+    caveats: str
+    priority: int
+    severity: str
+    advisory_notice: str
+
+
+class ReportFindingRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    finding_id: str
+    rule_id: str
+    title: str
+    category: str
+    severity: str
+    confidence: str
+    affected_component: str
+    target_path: str
+    status: str
+    evidence: dict[str, Any] | None = None
+    remediation: RemediationGuidanceRead
+
+
+class ReportSummaryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    overall_risk: str
+    risk_description: str
+    total_findings: int
+    severity_counts: dict[str, int]
+    category_counts: dict[str, int]
+
+
+class AssessmentReportRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    report_id: str
+    assessment_id: int
+    target_id: int
+    target_name: str
+    target_base_url: str
+    status: str
+    outcome: str | None = None
+    error_code: str | None = None
+    generated_at: datetime
+    summary: ReportSummaryRead
+    findings: list[ReportFindingRead]
+    recommendations: list[RemediationGuidanceRead]
+    advisory_notice: str
+
+    @field_serializer("generated_at")
+    def serialize_generated_at(self, value: datetime) -> datetime:
+        return _as_utc(value)
+
+
 def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
