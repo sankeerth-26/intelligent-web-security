@@ -143,3 +143,7 @@ footer { margin-top: 24px; color: #8a96a8; font-size: 11px; text-align: center; 
 
 .advisory-notice-box { margin-top: 16px; padding: 12px 14px; border: 1px solid #fed7aa; border-radius: 8px; background: #fffbeb; color: #9a3412; font-size: 11px; line-height: 1.5; }
 .advisory-notice-box strong { display: block; margin-bottom: 2px; }
+
+/* Stage 2H Report Export Styles */
+.report-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.button--export { font-size: 11px; padding: 4px 9px; }

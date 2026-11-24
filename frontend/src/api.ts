@@ -150,3 +150,36 @@ export type AssessmentReport = {
 export function getAssessmentReport(assessmentId: number): Promise<AssessmentReport> {
   return requestJson(`/api/assessments/${assessmentId}/report`)
 }
+
+export type ExportFormat = 'markdown' | 'json'
+
+export async function downloadAssessmentReportExport(
+  assessmentId: number,
+  format: ExportFormat = 'markdown',
+): Promise<{ blob: Blob; filename: string }> {
+  const url = `${apiBaseUrl}/api/assessments/${assessmentId}/report/export?format=${encodeURIComponent(format)}`
+  let response: Response
+  try {
+    response = await fetch(url)
+  } catch {
+    throw new ApiError('Unable to reach the backend. Check the connection and try again.')
+  }
+
+  if (!response.ok) {
+    const message =
+      response.status === 404
+        ? 'Assessment report not found.'
+        : response.status === 409
+          ? 'The assessment state has changed. Reports can only be exported for completed or failed assessments.'
+          : response.status === 422
+            ? 'Unsupported report export format.'
+            : 'The report export could not be generated. Try again.'
+    throw new ApiError(message, response.status)
+  }
+
+  const disposition = response.headers.get('content-disposition') || ''
+  const filenameMatch = disposition.match(/filename="?([^";]+)"?/)
+  const filename = filenameMatch ? filenameMatch[1] : `security_report_assessment_${assessmentId}.${format === 'markdown' ? 'md' : 'json'}`
+  const blob = await response.blob()
+  return { blob, filename }
+}

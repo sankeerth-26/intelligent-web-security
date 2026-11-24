@@ -4,6 +4,7 @@ import {
   apiBaseUrl,
   createAssessment,
   createTarget,
+  downloadAssessmentReportExport,
   getAssessmentReport,
   getAssessments,
   getHealth,
@@ -151,5 +152,35 @@ describe('frontend API helpers', () => {
     const result = await getAssessmentReport(42)
     expect(result).toEqual(mockReport)
     expect(fetchMock).toHaveBeenCalledWith(`${apiBaseUrl}/api/assessments/42/report`, undefined)
+  })
+
+  it('downloads assessment report export in markdown or json format', async () => {
+    const mockContent = '# Report Markdown'
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(mockContent, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="security_report_assessment_42_20261118.md"',
+        },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { blob, filename } = await downloadAssessmentReportExport(42, 'markdown')
+    expect(filename).toBe('security_report_assessment_42_20261118.md')
+    expect(await blob.text()).toBe(mockContent)
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${apiBaseUrl}/api/assessments/42/report/export?format=markdown`,
+    )
+  })
+
+  it('throws ApiError with descriptive message when export request fails with 409', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('In progress', { status: 409 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(downloadAssessmentReportExport(42, 'markdown')).rejects.toThrow(
+      'The assessment state has changed. Reports can only be exported for completed or failed assessments.',
+    )
   })
 })

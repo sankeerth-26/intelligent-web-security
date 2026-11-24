@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Path, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, update
@@ -19,6 +19,7 @@ from app.models import (
 from app.reporting import (
     AssessmentInProgressError,
     AssessmentNotFoundError,
+    ReportExporter,
     ReportingService,
 )
 from app.schemas import (
@@ -294,3 +295,40 @@ def get_assessment_report(
     except AssessmentInProgressError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return report
+
+
+@app.get("/api/assessments/{assessment_id}/report/export")
+def export_assessment_report(
+    assessment_id: Annotated[int, Path(gt=0)],
+    session: DbSession,
+    format: Annotated[str, Query()] = "markdown",
+) -> Response:
+    fmt = format.strip().lower()
+    if fmt not in ("markdown", "json"):
+        raise HTTPException(
+            status_code=422,
+            detail="Unsupported export format. Supported formats are: 'markdown', 'json'.",
+        )
+
+    service = ReportingService(session)
+    try:
+        report = service.generate_report(assessment_id)
+    except AssessmentNotFoundError:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    except AssessmentInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    now_str = utc_now().strftime("%Y%m%dT%H%M%SZ")
+    if fmt == "markdown":
+        content = ReportExporter.export_markdown(report)
+        media_type = "text/markdown; charset=utf-8"
+        filename = f"security_report_assessment_{assessment_id}_{now_str}.md"
+    else:
+        content = ReportExporter.export_json(report)
+        media_type = "application/json; charset=utf-8"
+        filename = f"security_report_assessment_{assessment_id}_{now_str}.json"
+
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+    }
+    return Response(content=content, media_type=media_type, headers=headers)

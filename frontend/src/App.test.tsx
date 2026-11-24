@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   createAssessment: vi.fn(),
   startAssessment: vi.fn(),
   getAssessmentReport: vi.fn(),
+  downloadAssessmentReportExport: vi.fn(),
 }))
 
 vi.mock('./api', async (importOriginal) => {
@@ -350,5 +351,159 @@ describe('target and assessment workspace', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Report generation failed for assessment 10.')
     expect(screen.queryByText('Security Assessment Report')).toBeNull()
+  })
+
+  it('renders Export Markdown and Export JSON buttons and triggers report download', async () => {
+    const user = userEvent.setup()
+    api.getAssessments.mockResolvedValue([assessment(10, 'completed')])
+    const mockReport = {
+      assessment_id: 10,
+      target_id: 1,
+      target_name: 'Example target',
+      target_url: 'https://example.test',
+      assessment_status: 'completed',
+      error_code: null,
+      generated_at: '2026-10-08T10:05:00Z',
+      summary: {
+        overall_risk: 'low',
+        risk_description: 'Low-risk security posture.',
+        total_findings: 0,
+        severity_counts: { critical: 0, high: 0, medium: 0, low: 0, informational: 0 },
+        category_counts: {},
+      },
+      findings: [],
+      recommendations: [],
+      advisory_notice: 'Advisory notice.',
+    }
+    api.getAssessmentReport.mockResolvedValue(mockReport)
+
+    const createObjectURLMock = vi.fn().mockReturnValue('blob:test-url')
+    const revokeObjectURLMock = vi.fn()
+    window.URL.createObjectURL = createObjectURLMock
+    window.URL.revokeObjectURL = revokeObjectURLMock
+
+    api.downloadAssessmentReportExport.mockResolvedValue({
+      blob: new Blob(['# Report'], { type: 'text/markdown' }),
+      filename: 'security_report_assessment_10_20261008T100500Z.md',
+    })
+
+    render(<App />)
+
+    const viewReportButton = await screen.findByRole('button', { name: 'View report' })
+    await user.click(viewReportButton)
+
+    const exportMarkdownBtn = await screen.findByRole('button', { name: 'Export Markdown' })
+    const exportJsonBtn = screen.getByRole('button', { name: 'Export JSON' })
+    expect(exportMarkdownBtn).not.toBeNull()
+    expect(exportJsonBtn).not.toBeNull()
+
+    await user.click(exportMarkdownBtn)
+    expect(api.downloadAssessmentReportExport).toHaveBeenCalledWith(10, 'markdown')
+    expect(createObjectURLMock).toHaveBeenCalled()
+    await waitFor(() => expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:test-url'))
+
+    api.downloadAssessmentReportExport.mockResolvedValue({
+      blob: new Blob(['{"schema_version":"1.0"}'], { type: 'application/json' }),
+      filename: 'security_report_assessment_10_20261008T100500Z.json',
+    })
+    await user.click(exportJsonBtn)
+    expect(api.downloadAssessmentReportExport).toHaveBeenCalledWith(10, 'json')
+  })
+
+  it('renders a visible error notice when report export fails', async () => {
+    const user = userEvent.setup()
+    api.getAssessments.mockResolvedValue([assessment(10, 'completed')])
+    const mockReport = {
+      assessment_id: 10,
+      target_id: 1,
+      target_name: 'Example target',
+      target_url: 'https://example.test',
+      assessment_status: 'completed',
+      error_code: null,
+      generated_at: '2026-10-08T10:05:00Z',
+      summary: {
+        overall_risk: 'low',
+        risk_description: 'Low-risk security posture.',
+        total_findings: 0,
+        severity_counts: { critical: 0, high: 0, medium: 0, low: 0, informational: 0 },
+        category_counts: {},
+      },
+      findings: [],
+      recommendations: [],
+      advisory_notice: 'Advisory notice.',
+    }
+    api.getAssessmentReport.mockResolvedValue(mockReport)
+    api.downloadAssessmentReportExport.mockRejectedValue(
+      new ApiError(
+        'The assessment state has changed. Reports can only be exported for completed or failed assessments.',
+        409,
+      ),
+    )
+
+    render(<App />)
+
+    const viewReportButton = await screen.findByRole('button', { name: 'View report' })
+    await user.click(viewReportButton)
+
+    const exportMarkdownBtn = await screen.findByRole('button', { name: 'Export Markdown' })
+    await user.click(exportMarkdownBtn)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain(
+      'The assessment state has changed. Reports can only be exported for completed or failed assessments.',
+    )
+  })
+
+  it('safely revokes object URL if an operation fails after URL creation', async () => {
+    const user = userEvent.setup()
+    api.getAssessments.mockResolvedValue([assessment(10, 'completed')])
+    const mockReport = {
+      assessment_id: 10,
+      target_id: 1,
+      target_name: 'Example target',
+      target_url: 'https://example.test',
+      assessment_status: 'completed',
+      error_code: null,
+      generated_at: '2026-10-08T10:05:00Z',
+      summary: {
+        overall_risk: 'low',
+        risk_description: 'Low-risk security posture.',
+        total_findings: 0,
+        severity_counts: { critical: 0, high: 0, medium: 0, low: 0, informational: 0 },
+        category_counts: {},
+      },
+      findings: [],
+      recommendations: [],
+      advisory_notice: 'Advisory notice.',
+    }
+    api.getAssessmentReport.mockResolvedValue(mockReport)
+
+    const createObjectURLMock = vi.fn().mockReturnValue('blob:fail-cleanup-url')
+    const revokeObjectURLMock = vi.fn()
+    window.URL.createObjectURL = createObjectURLMock
+    window.URL.revokeObjectURL = revokeObjectURLMock
+
+    api.downloadAssessmentReportExport.mockResolvedValue({
+      blob: new Blob(['# Report'], { type: 'text/markdown' }),
+      filename: 'report.md',
+    })
+
+    render(<App />)
+
+    const viewReportButton = await screen.findByRole('button', { name: 'View report' })
+    await user.click(viewReportButton)
+
+    const exportMarkdownBtn = await screen.findByRole('button', { name: 'Export Markdown' })
+
+    vi.spyOn(document.body, 'appendChild').mockImplementationOnce(() => {
+      throw new Error('Simulated DOM failure')
+    })
+
+    await user.click(exportMarkdownBtn)
+
+    expect(createObjectURLMock).toHaveBeenCalled()
+    expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:fail-cleanup-url')
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Something went wrong. Please try again.')
   })
 })

@@ -3,6 +3,7 @@ import {
   ApiError,
   createAssessment,
   createTarget,
+  downloadAssessmentReportExport,
   getAssessmentReport,
   getAssessments,
   getHealth,
@@ -11,6 +12,7 @@ import {
   type Assessment,
   type AssessmentReport,
   type AssessmentStatus,
+  type ExportFormat,
   type Target,
 } from './api'
 
@@ -64,17 +66,21 @@ export default function App() {
   const [activeReport, setActiveReport] = useState<AssessmentReport | null>(null)
   const [loadingReportId, setLoadingReportId] = useState<number | null>(null)
   const [reportError, setReportError] = useState<{ assessmentId: number; message: string } | null>(null)
+  const [exportingFormat, setExportingFormat] = useState<string | null>(null)
+  const [exportError, setExportError] = useState<string | null>(null)
   const reportRequestSeqRef = useRef<number>(0)
 
   const handleToggleReport = async (assessmentId: number) => {
     if (activeReport?.assessment_id === assessmentId) {
       setActiveReport(null)
       setReportError(null)
+      setExportError(null)
       return
     }
     const seq = ++reportRequestSeqRef.current
     setLoadingReportId(assessmentId)
     setReportError(null)
+    setExportError(null)
     try {
       const report = await getAssessmentReport(assessmentId)
       if (seq === reportRequestSeqRef.current) {
@@ -88,6 +94,33 @@ export default function App() {
       if (seq === reportRequestSeqRef.current) {
         setLoadingReportId(null)
       }
+    }
+  }
+
+  const handleExportReport = async (assessmentId: number, format: ExportFormat) => {
+    setExportingFormat(`${assessmentId}_${format}`)
+    setExportError(null)
+    let downloadUrl: string | null = null
+    try {
+      const { blob, filename } = await downloadAssessmentReportExport(assessmentId, format)
+      downloadUrl = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = downloadUrl
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      const urlToRevoke = downloadUrl
+      window.setTimeout(() => {
+        window.URL.revokeObjectURL(urlToRevoke)
+      }, 500)
+    } catch (err) {
+      if (downloadUrl) {
+        window.URL.revokeObjectURL(downloadUrl)
+      }
+      setExportError(errorMessage(err))
+    } finally {
+      setExportingFormat(null)
     }
   }
 
@@ -140,6 +173,7 @@ export default function App() {
   useEffect(() => {
     setActiveReport(null)
     setReportError(null)
+    setExportError(null)
     if (selectedTargetId === null) {
       setAssessments([])
       setAssessmentsLoading(false)
@@ -456,16 +490,39 @@ export default function App() {
                                 Risk: {activeReport.summary.overall_risk}
                               </span>
                             </div>
-                            <button
-                              className="text-button"
-                              onClick={() => {
-                                setActiveReport(null)
-                                setReportError(null)
-                              }}
-                            >
-                              Close
-                            </button>
+                            <div className="report-actions">
+                              <button
+                                className="button button--quiet button--export"
+                                onClick={() => void handleExportReport(assessment.id, 'markdown')}
+                                disabled={exportingFormat === `${assessment.id}_markdown`}
+                                title="Download human-readable Markdown security report"
+                              >
+                                {exportingFormat === `${assessment.id}_markdown` ? 'Exporting…' : 'Export Markdown'}
+                              </button>
+                              <button
+                                className="button button--quiet button--export"
+                                onClick={() => void handleExportReport(assessment.id, 'json')}
+                                disabled={exportingFormat === `${assessment.id}_json`}
+                                title="Download machine-readable JSON security report"
+                              >
+                                {exportingFormat === `${assessment.id}_json` ? 'Exporting…' : 'Export JSON'}
+                              </button>
+                              <button
+                                className="text-button"
+                                onClick={() => {
+                                  setActiveReport(null)
+                                  setReportError(null)
+                                  setExportError(null)
+                                }}
+                              >
+                                Close
+                              </button>
+                            </div>
                           </div>
+
+                          {exportError && (
+                            <p className="notice notice--error" role="alert">{exportError}</p>
+                          )}
 
                           <p className="report-desc">{activeReport.summary.risk_description}</p>
 

@@ -9,6 +9,7 @@ from .contracts import (
     ReportSummary,
     SeverityLevel,
 )
+from .exporter import ReportExporter
 from .remediation import get_remediation_guidance
 from .service import (
     AssessmentInProgressError,
@@ -27,6 +28,7 @@ __all__ = [
     "HUMAN_VERIFICATION_ADVISORY",
     "OverallRiskLevel",
     "RemediationGuidance",
+    "ReportExporter",
     "ReportFinding",
     "ReportSummary",
     "ReportingError",
