@@ -1,0 +1,148 @@
+# Stage 7A: Vulnerability Detection Evaluation & Verification Report
+
+**Milestone:** Stage 7A — Offline Vulnerability Detection Evaluation & Deterministic Test Fixtures  
+**Date:** 2026-11-24  
+**Status:** Complete & Verified  
+
+---
+
+## 1. Evaluation Methodology
+
+Stage 7A establishes a rigorous, deterministic offline evaluation methodology for the five vulnerability detection rules implemented in the Intelligent Web Security system.
+
+### Principles of the Evaluation Framework
+1. **Strictly Offline Execution:** Evaluation is 100% offline, deterministic, and self-contained. No live network sockets, DNS resolvers, or external targets are accessed during evaluation.
+2. **Controlled Synthetic Evidence:** Controlled `VulnerabilityEvidence` instances are fed directly into rule evaluation engines. This isolates rule logic from network transport variability.
+3. **Comprehensive Scenario Partitioning:** Each rule is evaluated across a partitioned matrix of inputs:
+   - **Positive Scenarios:** Clear presence of vulnerability conditions (e.g. cleartext HTTP, missing headers, ineffective directives).
+   - **Negative Scenarios:** Fully compliant implementations where no finding should be produced.
+   - **Missing / Unavailable Evidence:** Incomplete evidence (e.g., `headers=None`) resulting in `INSUFFICIENT_EVIDENCE` observations.
+   - **Malformed / Contradictory Scenarios:** Syntax errors or contradictory transport metadata resulting in safe error handling or `INSUFFICIENT_EVIDENCE`.
+   - **Boundary Scenarios:** Edge conditions (e.g., non-standard HTTPS ports, case-insensitivity, whitespace padding, applicability boundaries).
+4. **Independent Dimension Verification:**
+   - **Finding Confidence:** Evaluated strictly as evidence reliability (`high`, `medium`, `low`), enforced at finding creation.
+   - **Vulnerability Severity:** Evaluated strictly at the reporting/risk layer (`critical`, `high`, `medium`, `low`, `informational`), independent of evidence confidence.
+5. **Deterministic Deduplication:** Verifying that identical observations yield identical deterministic UUIDv5 identifiers and are deduplicated.
+
+---
+
+## 2. 30-Case Deterministic Fixture Matrix & Evaluation Results
+
+All 30 deterministic fixtures were evaluated against their target rules in `backend/tests/test_stage7a_detection_evaluation.py`.
+
+| Fixture ID | Target Rule | Scenario Description | Expected Outcome | Actual Outcome | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `FIX-TRANS-POS-1` | `WEB-TRANSPORT-001` | Cleartext HTTP scheme on standard port | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-TRANS-NEG-1` | `WEB-TRANSPORT-001` | Valid HTTPS scheme on standard port | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-TRANS-BND-1` | `WEB-TRANSPORT-001` | Valid HTTPS scheme on non-standard port 8443 | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-TRANS-ERR-1` | `WEB-TRANSPORT-001` | Contradictory transport: HTTP on port 443 | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | **PASS** |
+| `FIX-TRANS-ERR-2` | `WEB-TRANSPORT-001` | Contradictory transport: HTTPS with tls=False | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | **PASS** |
+| `FIX-XCTO-POS-1` | `WEB-HEADER-001` | Missing X-Content-Type-Options header | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-XCTO-POS-2` | `WEB-HEADER-001` | Empty / whitespace-only XCTO header | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-XCTO-POS-3` | `WEB-HEADER-001` | Invalid directive (`sniff`) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-XCTO-NEG-1` | `WEB-HEADER-001` | Valid `nosniff` directive | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-XCTO-NEG-2` | `WEB-HEADER-001` | Case-insensitive and padded `  NoSniff  ` | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-XCTO-MIS-1` | `WEB-HEADER-001` | Headers unavailable (`headers=None`) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | **PASS** |
+| `FIX-CSP-POS-1` | `WEB-HEADER-002` | Missing Content-Security-Policy header | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-CSP-POS-2` | `WEB-HEADER-002` | Report-Only CSP present without enforced CSP | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-CSP-POS-3` | `WEB-HEADER-002` | Malformed or unrecognized CSP directives | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-CSP-NEG-1` | `WEB-HEADER-002` | Valid enforced CSP (`default-src 'self'`) | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-CSP-NEG-2` | `WEB-HEADER-002` | Valid multi-directive enforced CSP | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-CSP-MIS-1` | `WEB-HEADER-002` | Headers unavailable (`headers=None`) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | **PASS** |
+| `FIX-HSTS-POS-1` | `WEB-HEADER-003` | Missing HSTS on HTTPS target | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-HSTS-POS-2` | `WEB-HEADER-003` | HSTS header present but lacks max-age | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-HSTS-POS-3` | `WEB-HEADER-003` | HSTS max-age is 0 (ineffective) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-HSTS-NEG-1` | `WEB-HEADER-003` | Valid HSTS with non-zero max-age on HTTPS | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-HSTS-NEG-2` | `WEB-HEADER-003` | HTTP target (HSTS inapplicable) | `None` (Compliant / Inapplicable) | `None` (Compliant / Inapplicable) | **PASS** |
+| `FIX-HSTS-ERR-1` | `WEB-HEADER-003` | Duplicate conflicting max-age directives | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | **PASS** |
+| `FIX-HSTS-MIS-1` | `WEB-HEADER-003` | Headers unavailable on HTTPS target | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | **PASS** |
+| `FIX-FRAME-POS-1`| `WEB-HEADER-004` | Missing framing protection headers | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-FRAME-NEG-1`| `WEB-HEADER-004` | Compliant framing via X-Frame-Options: DENY | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-FRAME-NEG-2`| `WEB-HEADER-004` | Compliant framing via XFO: SAMEORIGIN | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-FRAME-NEG-3`| `WEB-HEADER-004` | Compliant framing via CSP frame-ancestors | `None` (Compliant) | `None` (Compliant) | **PASS** |
+| `FIX-FRAME-POS-2`| `WEB-HEADER-004` | Invalid XFO (ALLOW-FROM) without CSP | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | `CONFIRMED_OBSERVATION` (`HIGH` confidence) | **PASS** |
+| `FIX-FRAME-MIS-1`| `WEB-HEADER-004` | Headers unavailable (`headers=None`) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | `INSUFFICIENT_EVIDENCE` (`LOW` confidence) | **PASS** |
+
+**Result Summary:** 30 evaluated, 30 passed, 0 failed.
+
+---
+
+## 3. Rule-by-Rule Coverage & Analysis
+
+### 1. `WEB-TRANSPORT-001`: Insecure Cleartext Transport
+- **Category:** `transport_security`
+- **Standard Severity:** `HIGH`
+- **Remediation Reference:** `REM-2C/v1/WEB-TRANSPORT-001`
+- **Coverage Status:** 5 fixtures (1 positive, 2 negative, 2 contradictory error cases).
+- **Behavior Verified:** Detects cleartext HTTP; accepts HTTPS across default and custom ports; flags transport contradictions as insufficient evidence.
+
+### 2. `WEB-HEADER-001`: X-Content-Type-Options
+- **Category:** `header_security`
+- **Standard Severity:** `LOW`
+- **Remediation Reference:** `REM-2C/v1/WEB-HEADER-001`
+- **Coverage Status:** 6 fixtures (3 positive, 2 negative, 1 missing evidence case) + unit suite.
+- **Behavior Verified:** Detects missing or empty header; detects invalid directives (`sniff`); accepts `nosniff` case-insensitively with whitespace trimming; flags unavailable headers as insufficient evidence.
+
+### 3. `WEB-HEADER-002`: Content-Security-Policy (CSP)
+- **Category:** `header_security`
+- **Standard Severity:** `HIGH`
+- **Remediation Reference:** `REM-2C/v1/WEB-HEADER-002`
+- **Coverage Status:** 6 fixtures (3 positive, 2 negative, 1 missing evidence case) + unit suite.
+- **Behavior Verified:** Flags missing enforced CSP; proves Report-Only CSP alone does *not* satisfy enforcement; rejects malformed directive strings; accepts valid policies; flags unavailable headers as insufficient evidence.
+
+### 4. `WEB-HEADER-003`: Strict-Transport-Security (HSTS)
+- **Category:** `header_security`
+- **Standard Severity:** `MEDIUM`
+- **Remediation Reference:** `REM-2C/v1/WEB-HEADER-003`
+- **Coverage Status:** 7 fixtures (3 positive, 2 negative, 1 conflicting error, 1 missing evidence case) + unit suite.
+- **Behavior Verified:** Flags missing HSTS on HTTPS targets; flags missing `max-age` and `max-age=0`; accepts valid positive `max-age`; strictly enforces HTTP-inapplicability gate (HTTP targets *never* receive missing HSTS findings); flags conflicting duplicate directives as insufficient evidence.
+
+### 5. `WEB-HEADER-004`: Framing Protection
+- **Category:** `header_security`
+- **Standard Severity:** `MEDIUM`
+- **Remediation Reference:** `REM-2C/v1/WEB-HEADER-004`
+- **Coverage Status:** 6 fixtures (2 positive, 3 negative, 1 missing evidence case) + 6 dedicated unit tests.
+- **Behavior Verified:** Flags missing framing protection; accepts `X-Frame-Options: DENY` and `SAMEORIGIN`; accepts `Content-Security-Policy: frame-ancestors ...`; rejects deprecated/ineffective `ALLOW-FROM`; flags unavailable headers as insufficient evidence.
+
+---
+
+## 4. Architectural Boundaries & Crucial Limitations
+
+### A. Reconnaissance Evidence Limitation
+> [!IMPORTANT]
+> **Controlled Fixtures vs. Reconnaissance Pipeline Boundary**
+>
+> In the current system architecture:
+> 1. `VulnerabilityEvidence.from_reconnaissance_result()` constructs an evidence instance from a `ReconnaissanceResult`.
+> 2. `ReconnaissanceResult` only retains security metadata presence markers (e.g., `{"content_type": "present"}`) and does **not** carry raw HTTP response header mappings.
+> 3. Consequently, whenever `VulnerabilityEvidence` is constructed from a `ReconnaissanceResult`, its `headers` attribute is set to `None`.
+> 4. As proven programmatically in `test_reconnaissance_result_conversion_sets_headers_to_none`, all header rules (`WEB-HEADER-001`, `WEB-HEADER-002`, `WEB-HEADER-003`, `WEB-HEADER-004`) evaluate to `INSUFFICIENT_EVIDENCE` when fed data solely through the reconnaissance result conversion.
+>
+> **Implications:**
+> - Direct fixture evaluation proves the correctness and robustness of the detection rules when supplied with controlled, synthetic HTTP header evidence.
+> - Direct fixture evaluation does **not** claim or prove that the current reconnaissance pipeline can collect raw HTTP response headers from live websites.
+> - Live target network scanning remains out of scope for this offline milestone.
+
+### B. Risk-Classification Gating Limitations
+- **Terminal Status Gating:** Risk calculation requires `status == "completed"` AND `outcome in {"findings_detected", "analysis_complete"}`.
+- Incomplete assessments (`pending`, `running`), failed executions (`execution_failed`), timeouts (`execution_timed_out`), or insufficient evidence (`insufficient_evidence`) **always** evaluate to `OverallRiskLevel.UNKNOWN`.
+- A completed assessment with 0 findings evaluates to `OverallRiskLevel.NONE`, accompanied by an explicit disclaimer stating that this does not guarantee immunity against un-evaluated attack surfaces.
+
+---
+
+## 5. Test Suite Verification Summary
+
+```text
+Focused Detection Suites:
+  backend/tests/test_vulnerability_detection.py:     53 passed
+  backend/tests/test_stage7a_detection_evaluation.py: 35 passed
+  Total Focused Detection Tests:                     88 passed in 1.40s
+
+Full Backend Test Suite:
+  backend/tests/ (11 test files):                    471 passed in 40.15s
+
+Frontend Verification:
+  frontend/src/ (2 test files):                      28 passed in 46.55s
+  TypeScript compilation:                            0 errors
+  Production Vite build:                             0 errors, 3 assets built
+```
