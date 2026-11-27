@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -9,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.assessment_runner import AssessmentRunner, create_default_assessment_runner
+from app.config import get_settings
 from app.database import database_is_available, get_db
 from app.models import (
     Assessment,
@@ -30,9 +32,16 @@ from app.schemas import (
     TargetRead,
 )
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not database_is_available():
+        logger.warning(
+            "Database connectivity check failed during startup; "
+            "readiness endpoint (/api/health/db) will report 503 until database is available."
+        )
     # Initialize default assessment runner during normal application startup
     if not hasattr(app.state, "assessment_runner") or app.state.assessment_runner is None:
         if get_db not in app.dependency_overrides:
@@ -40,11 +49,14 @@ async def lifespan(app: FastAPI):
     yield
 
 
+settings = get_settings()
+
 app = FastAPI(title="Intelligent Web Security API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=list(settings.cors_allowed_origins),
+    allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )

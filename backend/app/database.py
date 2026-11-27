@@ -1,6 +1,5 @@
 """Environment-driven SQLite engine and session factory."""
 
-import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -10,12 +9,10 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-DEFAULT_DATABASE_PATH = BACKEND_DIR / "data" / "intelligent_web_security.db"
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    f"sqlite:///{DEFAULT_DATABASE_PATH.as_posix()}",
-)
+from app.config import BACKEND_DIR, DEFAULT_DATABASE_PATH, get_settings
+
+settings = get_settings()
+DATABASE_URL = settings.database_url
 
 database_url = make_url(DATABASE_URL)
 if database_url.get_backend_name() != "sqlite":
@@ -54,10 +51,26 @@ def get_db() -> Iterator[Session]:
 
 
 def database_is_available() -> bool:
-    """Return whether a trivial query can be executed against the database."""
+    """Return whether the SQLite database is available and metadata is accessible.
+
+    Guarantees:
+    1. Read-only: executes 'SELECT count(*) FROM sqlite_master', creating no tables or rows.
+    2. Zero file-creation side-effect: for file-based URLs, checks file existence on disk
+       using the exact resolved engine path directly from engine.url.database before
+       attempting connection, preventing SQLite from creating empty 0-byte files on
+       non-existent targets.
+    """
+    sqlite_path = engine.url.database
+    if sqlite_path and sqlite_path != ":memory:":
+        db_file = Path(sqlite_path)
+        if not db_file.is_absolute():
+            db_file = (BACKEND_DIR / db_file).resolve()
+        if not db_file.is_file():
+            return False
+
     try:
         with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
-    except SQLAlchemyError:
+            connection.execute(text("SELECT count(*) FROM sqlite_master"))
+    except Exception:
         return False
     return True
