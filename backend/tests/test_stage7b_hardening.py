@@ -7,13 +7,14 @@ SQLite constraint validation, health probe contracts, and operational error hand
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
@@ -233,8 +234,25 @@ def test_liveness_health_endpoint() -> None:
     assert response.json() == {"status": "ok"}
 
 
-def test_readiness_endpoint_available() -> None:
+@pytest.fixture
+def isolated_ready_db(tmp_path: Path) -> Iterator[Path]:
+    """Provide an isolated temporary SQLite database patched onto app.database.engine."""
+    db_file = tmp_path / "readiness_check.db"
+    isolated_engine = create_engine(make_url(f"sqlite:///{db_file.as_posix()}"))
+    try:
+        with isolated_engine.begin() as connection:
+            connection.execute(
+                text("CREATE TABLE IF NOT EXISTS readiness_probe (id INTEGER PRIMARY KEY)")
+            )
+        with patch("app.database.engine", isolated_engine):
+            yield db_file
+    finally:
+        isolated_engine.dispose()
+
+
+def test_readiness_endpoint_available(isolated_ready_db: Path) -> None:
     """Verify GET /api/health/db returns 200 and connected status when database metadata is accessible."""
+    assert isolated_ready_db.is_file()
     client = TestClient(app)
     response = client.get("/api/health/db")
     assert response.status_code == 200
@@ -252,8 +270,9 @@ def test_readiness_endpoint_unavailable_contract() -> None:
         }
 
 
-def test_database_is_available_metadata_query_success() -> None:
+def test_database_is_available_metadata_query_success(isolated_ready_db: Path) -> None:
     """Verify database_is_available executes metadata query against sqlite_master."""
+    assert isolated_ready_db.is_file()
     assert database_is_available() is True
 
 
