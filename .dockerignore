@@ -1,0 +1,44 @@
+# Git and repository metadata
+.git
+.gitignore
+.github
+docs
+README.md
+CONTRIBUTING.md
+
+# Environment and secret files
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+
+# Python caches, virtual environments, tests, and local SQLite data
+**/__pycache__
+**/*.py[cod]
+**/.venv
+**/venv
+**/env
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+backend/tests
+backend/data
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+
+# Frontend dependencies, build output, and test artifacts
+**/node_modules
+frontend/dist
+frontend/build
+**/coverage
+**/*.log
+
+# Editors and OS artifacts
+.vscode
+.idea
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
