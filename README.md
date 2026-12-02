@@ -1,199 +1,341 @@
-# Intelligent Web Security
+# Intelligent Web Security System
 
-An AI-driven system intended to support authorized security assessment of web applications.
+An engineering and academic project supporting structured, authorized web application security assessment workflows through a React dashboard, a FastAPI backend, deterministic offline vulnerability rules, SQLite persistence, and local containerized packaging.
 
-## Project status
+---
 
-Stage 1 is complete, including the repository and application foundations, database and API workflows, frontend integration, team workflow, and final integration verification. Alembic manages the existing SQLite schema, which contains target applications and assessments alongside the retained `system_checks` proof table. Vulnerability scanning, reconnaissance, penetration testing, AI/ML analysis, authentication, and reporting are future stages and are not implemented.
+## A. Project Overview
 
-## Architecture
+Web applications are commonly exposed to transport weaknesses and missing HTTP security headers that increase risk to users and data. Manual configuration checks across multiple targets, assessments, and reports are error-prone and difficult to track consistently.
 
-- **Frontend:** React, TypeScript, and Vite
-- **Backend:** Python and FastAPI
-- **Prototype database:** SQLite, accessed through SQLAlchemy
-- **Schema migrations:** Alembic
-- **Communication:** JSON over REST; the frontend uses the health, target, and assessment API endpoints
+The **Intelligent Web Security System** addresses this problem by providing a unified workspace for registering target web applications, managing assessment runs, running bounded offline reconnaissance and deterministic rule evaluations, calculating risk summaries, and generating structured remediation reports. The broader project roadmap also targets AI-assisted analysis in later evolution, while the current implementation operates exclusively with deterministic rule logic and in-process offline simulation.
 
-```text
-frontend/  React + TypeScript + Vite (localhost:5173)
-    │ JSON REST API
-    ▼
-backend/   FastAPI (localhost:8000)
-    │ SQLAlchemy
-    ▼
-backend/data/intelligent_web_security.db  SQLite prototype database
+---
+
+## B. Problem Statement and Objectives
+
+Security teams and researchers evaluating web applications need traceable target scope records, repeatable assessment state transitions, consistent evidence-to-finding rules, and clear remediation guidance. Currently implemented project objectives include:
+
+- **Assessment Organization:** Persist target applications and timestamped assessment runs (`pending`, `running`, `completed`, `failed`) with strict relational integrity.
+- **Controlled Assessment Workflows:** Enforce fail-closed target URL normalization, internal authorization-grant checks, destination safety policies, and bounded single-request execution contracts.
+- **Vulnerability Identification & Organization:** Evaluate transport and security-header rules deterministically (`WEB-TRANSPORT-001`, `WEB-HEADER-001` through `WEB-HEADER-004`) with UUIDv5 observation deduplication.
+- **Risk Analysis & Remediation Guidance:** Decouple finding confidence (`high`, `medium`, `low`) from rule severity (`critical`, `high`, `medium`, `low`, `informational`), aggregate overall risk levels, and attach standardized remediation steps.
+- **Web Dashboard Presentation:** Provide a React + TypeScript UI for target creation, assessment lifecycle actions, health status monitoring, report inspection, and export downloads.
+- **Reporting & CI Evaluation:** Support JSON and Markdown report exports alongside a 30-case deterministic evaluation fixture suite and automated GitHub Actions CI checks.
+
+---
+
+## C. Key Capabilities
+
+| Capability Area | Current Status | Implementation Details |
+| :--- | :--- | :--- |
+| **Target Management** | **Implemented** | `POST /api/targets`, `GET /api/targets`, `GET /api/targets/{target_id}` with whitespace trimming, length caps, and HTTP/HTTPS URL validation (`backend/app/schemas.py`). |
+| **Assessment Lifecycle** | **Implemented** | `POST /api/targets/{target_id}/assessments`, `GET /api/targets/{target_id}/assessments`, `GET /api/assessments/{assessment_id}`, `/start`, `/complete`, `/fail` with atomic status transitions. |
+| **Authorization & Scope Contracts** | **Implemented (Internal Only)** | `AssessmentGrantProvider`, `AuthorizationPolicy`, and `DestinationSafetyPolicy` enforce fail-closed origin, port, path-prefix, query, expiry, and private/metadata-IP checks. |
+| **Reconnaissance Transport** | **Simulated Only** | Executed in-process through `FakeReconnaissanceTransport` and `DefaultAddressResolver`; no outbound HTTP scanner exists. |
+| **Live API Assessment Execution** | **Disabled by Default** | `create_default_assessment_runner()` seeds an empty `InMemoryApprovalStore()`, so live `POST /api/assessments/{id}/start` calls fail closed with `authorization_denied` unless test/programmatic approvals are supplied. |
+| **Vulnerability Detection Rules** | **Implemented (Deterministic)** | Five rule-based offline checks in `backend/app/vulnerability_detection.py` (`WEB-TRANSPORT-001`, `WEB-HEADER-001`, `WEB-HEADER-002`, `WEB-HEADER-003`, `WEB-HEADER-004`). |
+| **Reporting & Export** | **Implemented** | Risk aggregation (`ReportingService`), remediation catalog, `GET /api/assessments/{id}/report`, and Markdown/JSON export via `GET /api/assessments/{id}/report/export`. |
+| **AI/ML Vulnerability Analysis** | **Planned / Not Integrated** | No ML framework, LLM client, or trained model exists in the codebase or dependencies. |
+| **External User Auth & RBAC** | **Not Implemented** | No user accounts, login routes, API keys, JWT/session authentication, or role-based access control exist. |
+
+---
+
+## D. Technology Stack
+
+Verified directly against [backend/requirements.txt](backend/requirements.txt), [backend/requirements-dev.txt](backend/requirements-dev.txt), [frontend/package.json](frontend/package.json), [.github/workflows/ci.yml](.github/workflows/ci.yml), and Stage 7D container definitions:
+
+- **Backend Language & Framework:** Python (`3.11+`; CI runs `3.12`), FastAPI (`>=0.115,<1.0`), Uvicorn (`>=0.34,<1.0`)
+- **Database & Migrations:** SQLAlchemy 2 (`>=2.0,<3.0`), SQLite (`PRAGMA foreign_keys=ON`), Alembic (`>=1.13,<2.0`)
+- **Frontend:** React 19 (`^19.2.0`), TypeScript (`~6.0.2`), Vite (`^8.3.0`)
+- **Testing & CI:** Pytest (`>=8.0,<9.0`), `pytest-asyncio` (`>=0.23.8,<2.0`), `httpx` (`>=0.27,<1.0`), Vitest (`^5.0.3`), React Testing Library, GitHub Actions
+- **Packaging & Reverse Proxy:** Docker, Docker Compose, Nginx (`nginx:1.27-alpine`)
+
+> [!NOTE]
+> No AI/ML library or model inference runtime is currently integrated in the backend or frontend packages.
+
+---
+
+## E. System Architecture
+
+- **Frontend (`frontend/`):** Single-page React application bundled by Vite. Polls `GET /api/health` every 5 seconds, validates target form inputs, invokes backend REST endpoints, renders assessment reports, and triggers Markdown/JSON downloads via `Blob` URLs.
+- **Backend API (`backend/app/main.py`):** FastAPI service managing CORS (`CORSMiddleware` with `allow_credentials=False`), `lifespan` runner initialization, liveness/readiness probes, atomic assessment state transitions, `SQLAlchemyError` exception masking, and `BackgroundTasks` dispatch.
+- **Execution & Reconnaissance (`backend/app/assessment_runner.py`, `pipeline.py`, `reconnaissance/`):** `AssessmentRunner` coordinates `SecurityPipeline` outside active database transactions using `FakeReconnaissanceTransport` and `DefaultAddressResolver`.
+- **Database (`backend/app/database.py`, `models.py`):** File-backed SQLite accessed through SQLAlchemy `SessionLocal` (`check_same_thread=False`), enforcing single-worker Uvicorn execution (`--workers 1`) and Alembic schema migrations.
+- **Compose Routing (`docker-compose.yml`, `frontend/nginx.conf`):** In containerized mode, Vite builds with `VITE_API_BASE_URL=/api`. Because `frontend/src/api.ts` appends `/api/...` paths, browser calls target `/api/api/...`. Nginx binds only to `127.0.0.1:8080`, strips the outer `/api/` prefix via `proxy_pass http://backend:8000/;`, and forwards `/api/...` internally to FastAPI over the `sentinel_internal` bridge network.
+
+```mermaid
+flowchart TD
+    Browser["Host Browser (Localhost Only)"] -->|"Development: localhost:5173\nCompose: http://127.0.0.1:8080 (/api/api/...)"| Nginx["Frontend / Reverse Proxy\n(Vite Dev Server or Nginx :8080)"]
+    Nginx -->|"Compose internal network: /api/ -> / (/api/...)"| API["FastAPI Backend\n(uvicorn --workers 1, internal :8000)"]
+    API --> DB[("SQLite Database\nintelligent_web_security.db")]
+    API -->|"BackgroundTasks"| Runner["AssessmentRunner & SecurityPipeline"]
+    Runner --> Auth["AssessmentGrantProvider\n(InMemoryApprovalStore - Empty by Default)"]
+    Runner --> Recon["ReconnaissanceExecutor\n(FakeReconnaissanceTransport - Offline Only)"]
+    Recon --> Rules["VulnerabilityDetector & ReportingService\n(Deterministic Rule Evaluation)"]
+    Rules --> DB
 ```
 
-## Project structure
+---
+
+## F. Repository Structure
 
 ```text
 /
+├── .dockerignore
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+├── .gitignore
+├── CONTRIBUTING.md
+├── README.md
+├── docker-compose.yml
 ├── backend/
+│   ├── .env.example
+│   ├── Dockerfile
+│   ├── alembic.ini
+│   ├── requirements-dev.txt
+│   ├── requirements.txt
 │   ├── app/
 │   │   ├── __init__.py
+│   │   ├── assessment_runner.py
+│   │   ├── config.py
 │   │   ├── database.py
+│   │   ├── main.py
 │   │   ├── models.py
+│   │   ├── pipeline.py
 │   │   ├── schemas.py
-│   │   └── main.py
-│   ├── alembic.ini
-│   ├── .env.example
-│   ├── requirements.txt
-│   ├── requirements-dev.txt
+│   │   ├── vulnerability_detection.py
+│   │   ├── vulnerability_service.py
+│   │   ├── authorization/
+│   │   │   ├── __init__.py
+│   │   │   ├── contracts.py
+│   │   │   └── provider.py
+│   │   ├── execution/
+│   │   │   ├── __init__.py
+│   │   │   ├── contracts.py
+│   │   │   ├── runner.py
+│   │   │   ├── scope.py
+│   │   │   └── target.py
+│   │   ├── reconnaissance/
+│   │   │   ├── __init__.py
+│   │   │   ├── contracts.py
+│   │   │   ├── executor.py
+│   │   │   ├── policy.py
+│   │   │   └── transport.py
+│   │   └── reporting/
+│   │       ├── __init__.py
+│   │       ├── contracts.py
+│   │       ├── exporter.py
+│   │       ├── remediation.py
+│   │       └── service.py
 │   ├── migrations/
 │   │   ├── env.py
 │   │   ├── script.py.mako
 │   │   └── versions/
 │   │       ├── 0001_system_checks_baseline.py
-│   │       └── 0002_initial_application_schema.py
-│   ├── tests/
-│   │   └── test_api.py
-├── frontend/
-│   ├── .env.example
-│   ├── index.html
-│   ├── package-lock.json
-│   ├── package.json
-│   ├── src/
-│   │   ├── App.tsx
-│   │   ├── api.ts
-│   │   ├── api.test.ts
-│   │   ├── App.test.tsx
-│   │   ├── test-setup.ts
-│   │   ├── index.css
-│   │   └── main.tsx
-│   ├── .gitignore
-│   ├── tsconfig.json
-│   └── vite.config.ts
-├── CONTRIBUTING.md
-├── .gitignore
-└── README.md
+│   │       ├── 0002_initial_application_schema.py
+│   │       └── 0003_vulnerability_findings.py
+│   └── tests/
+│       ├── test_api.py
+│       ├── test_authorization.py
+│       ├── test_execution.py
+│       ├── test_reconnaissance.py
+│       ├── test_stage2e_integration.py
+│       ├── test_stage2f_runner_api.py
+│       ├── test_stage2g_reporting.py
+│       ├── test_stage2h_system_integration.py
+│       ├── test_stage7a_detection_evaluation.py
+│       ├── test_stage7b_hardening.py
+│       ├── test_vulnerability_detection.py
+│       └── test_vulnerability_service.py
+├── docs/
+│   ├── STAGE7_CI_AUTOMATION.md
+│   ├── STAGE7_DEPLOYMENT.md
+│   ├── STAGE7_PRODUCTION_HARDENING.md
+│   └── STAGE7_TESTING_EVALUATION.md
+└── frontend/
+    ├── .env.example
+    ├── .gitignore
+    ├── Dockerfile
+    ├── index.html
+    ├── nginx.conf
+    ├── package-lock.json
+    ├── package.json
+    ├── tsconfig.json
+    ├── vite.config.ts
+    └── src/
+        ├── App.test.tsx
+        ├── App.tsx
+        ├── api.test.ts
+        ├── api.ts
+        ├── index.css
+        ├── main.tsx
+        └── test-setup.ts
 ```
 
-The backend creates `backend/data/` and its SQLite file at runtime; database files are ignored by Git.
+---
 
-## Requirements
+## G. Prerequisites
 
-- Python 3.11 or newer
-- Node.js 22.12 or newer (required by Vite 8) and npm
+- **Python:** 3.11 or newer (`3.12` used in CI and container images)
+- **Node.js & npm:** Node.js `20` LTS in CI and `node:20-alpine` Docker builds (local Vite 8 development may require Node.js `20.19+` or `22.12+`)
+- **Docker (Optional — For Containerized Local Run):** Docker Engine / Docker Desktop with Docker Compose v2 (`docker compose`)
 
-## Fresh clone setup
+---
 
-```powershell
-git clone <repository-url>
-cd intelligent-web-security
-```
+## H. Backend Setup and Execution (PowerShell)
 
-Replace `<repository-url>` with the repository's clone URL. Use separate terminals from the repository root for the backend and frontend.
-
-### Backend environment and database
-
-From the backend terminal:
+Run from the repository root (`intelligent-web-security`):
 
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
+
+# Install runtime dependencies (add requirements-dev.txt to run tests)
 python -m pip install -r requirements.txt
 python -m pip install -r requirements-dev.txt
+
+# Configure SQLite database URL for this PowerShell session
 $env:DATABASE_URL = "sqlite:///./data/intelligent_web_security.db"
+
+# Apply Alembic schema migrations
 python -m alembic upgrade head
+
+# Start FastAPI with mandatory single-worker mode for SQLite
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-`requirements-dev.txt` includes the runtime requirements and additional backend test dependencies. The default SQLite database is `backend/data/intelligent_web_security.db`; the `DATABASE_URL` assignment above selects that same local file for this PowerShell session. Run Alembic from `backend/` after setting the variable. Database files are ignored by Git and should remain local to each developer.
+> [!IMPORTANT]
+> `backend/app/config.py` reads `os.environ` directly and does **not** load `.env` files automatically. Set environment variables in your shell or container environment.
 
-`backend/.env.example` is a template containing a local database URL. The backend reads `DATABASE_URL` from the process environment and does not load `.env` files itself. Copying this example to `.env` alone does not set the process variable; set it in the shell or configure the development environment to load it. Never commit real `.env` files or secrets.
+---
 
-### Frontend environment
+## I. Frontend Setup and Execution
 
-From the frontend terminal:
+Run from `frontend/`:
 
 ```powershell
 cd frontend
+
+# Install dependencies strictly from package-lock.json
 npm ci
+
+# Optional: configure local dev API base URL
 Copy-Item .env.example .env.local
-```
 
-`frontend/.env.example` sets `VITE_API_BASE_URL=http://localhost:8000`. Vite automatically loads `.env.local` from `frontend/`; copying the example there makes the setting available to the frontend dev server. `.env.local` is ignored by Git. Do not put secrets in frontend environment variables because Vite exposes them to browser code.
-
-### Run the project
-
-In the backend terminal, from `backend/` with the virtual environment active and `DATABASE_URL` set:
-
-```powershell
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
-In the frontend terminal, from `frontend/`:
-
-```powershell
+# Start Vite development server (http://localhost:5173)
 npm run dev
-```
 
-The API is available at `http://localhost:8000`; the frontend is served at `http://localhost:5173` by default. The frontend supports target metadata creation and listing, assessment creation and listing, and starting pending assessments. These actions update metadata only: target URLs are never contacted and starting an assessment does not launch a scan.
+# Run Vitest unit/integration suite
+npm run test
 
-### Tests and build
+# Run TypeScript compiler type check (uses tsconfig.json noEmit: true)
+npx tsc --noEmit
 
-From `frontend/` after `npm ci`:
-
-```powershell
-npm test
+# Build production bundle into frontend/dist/
 npm run build
 ```
 
-From `backend/` with the virtual environment active and development requirements installed:
+---
+
+## J. Environment Configuration
+
+| Variable | Local Default | Compose Default | Scope | Purpose & Validation |
+| :--- | :--- | :--- | :--- | :--- |
+| `DATABASE_URL` | `sqlite:///...` (`backend/data/intelligent_web_security.db`) | `sqlite:////app/data/intelligent_web_security.db` | Backend runtime | SQLite-only URI validated fail-closed by `_validate_sqlite_url` in [backend/app/config.py](backend/app/config.py). |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | `http://127.0.0.1:8080,http://localhost:8080` | Backend runtime | Comma-separated `http`/`https` origins; `*`, paths, queries, fragments, and credentials are rejected. |
+| `ENVIRONMENT` | `development` | `production` | Backend runtime | Informational environment identifier in `Settings`. |
+| `VITE_API_BASE_URL` | `http://localhost:8000` | `/api` | Frontend build time | Embedded statically by Vite during build. In Compose, browser `/api/api/...` requests match Nginx `location /api/` with `proxy_pass http://backend:8000/;` so FastAPI receives `/api/...`. |
+
+See [backend/.env.example](backend/.env.example) and [frontend/.env.example](frontend/.env.example) for non-secret templates. Do not commit `.env`, `.env.local`, tokens, or database files.
+
+---
+
+## K. Database and Migrations
+
+- **SQLite Location:** Local runs store the database at `backend/data/intelligent_web_security.db` (directory created automatically on import by [backend/app/database.py](backend/app/database.py)). Containerized runs persist it inside the named Docker volume `backend_data` mounted at `/app/data`.
+- **Schema Management:** Application startup does **not** execute `Base.metadata.create_all()`. Alembic ([backend/alembic.ini](backend/alembic.ini), [backend/migrations/env.py](backend/migrations/env.py)) manages migrations `0001_system_checks`, `0002_application_schema`, and `0003_vulnerability_findings`.
+- **Local Migration Commands (from `backend/`):**
 
 ```powershell
-python -m pytest
+python -m alembic upgrade head
 ```
 
-### SQLite configuration and verification
+*(Legacy Stage 1C-1 unversioned databases matching migration 001 require `python -m alembic stamp 0001_system_checks` before `upgrade head`.)*
+- **Backup & Restore:** Containerized volume backup and restore procedures (including stopping the backend and applying `chown appuser:appuser` / `chmod 640` via the backend image) are documented in [docs/STAGE7_DEPLOYMENT.md](docs/STAGE7_DEPLOYMENT.md).
 
-The backend reads `DATABASE_URL` from its process environment; it does not parse `.env` files. From `backend/`, the example assignment `sqlite:///./data/intelligent_web_security.db` selects the local database under `backend/data/`. Use `python -m alembic upgrade head` from `backend/` to create or update the schema. Alembic is authoritative; application startup does not call `create_all()`.
+---
 
-For a fresh developer database, use the setup above. The migration command applies migration 001 (`system_checks`) and migration 002 (the application tables). Do not use `stamp` for a fresh database.
+## L. Testing
 
-#### Existing database / legacy procedure
-
-Use this procedure only for an existing Stage 1C-1 database that has a `system_checks` table but has not yet been versioned. First confirm that the table matches migration 001 and preserve its data. From `backend/`, run `python -m alembic stamp 0001_system_checks` once to record the baseline without recreating the table, then run `python -m alembic upgrade head`. A database already managed by Alembic needs only `python -m alembic upgrade head`.
-
-The current domain tables are `target_applications` (`id`, `name`, `base_url`, `created_at`) and `assessments` (`id`, `target_application_id`, `status`, `created_at`, `started_at`, `completed_at`). Each assessment belongs to one target; one target can have multiple assessments. Assessment status is constrained to `pending`, `running`, `completed`, or `failed`. The `system_checks` table remains as a database proof table. No security scan or vulnerability data is stored yet.
-
-Check database connectivity at `GET http://localhost:8000/api/health/db`, which returns `{"status":"ok","database":"connected"}` when the database responds. The existing `/api/health` response remains unchanged.
-
-### Target and assessment metadata API
-
-Stage 1C-3 provides these persistence-only endpoints:
-
-| Method | Path | Result |
-| --- | --- | --- |
-| `POST` | `/api/targets` | Create a target metadata record (`201`) |
-| `GET` | `/api/targets` | List target records |
-| `GET` | `/api/targets/{target_id}` | Retrieve one target (`404` if missing) |
-| `POST` | `/api/targets/{target_id}/assessments` | Create a pending assessment (`201`, empty body) |
-| `GET` | `/api/targets/{target_id}/assessments` | List a target's assessments |
-| `GET` | `/api/assessments/{assessment_id}` | Retrieve one assessment (`404` if missing) |
-
-Example PowerShell requests from a terminal while the backend is running:
+Run the automated test, typecheck, and build commands from a configured local environment:
 
 ```powershell
-$target = Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/targets `
-  -ContentType "application/json" `
-  -Body '{"name":"Example","base_url":"https://example.com"}'
+# Backend test suite (from repository root)
+$env:PYTHONPATH = "backend"
+python -m pytest backend/tests -v
 
-Invoke-RestMethod -Method Get -Uri http://localhost:8000/api/targets
-Invoke-RestMethod -Method Get -Uri "http://localhost:8000/api/targets/$($target.id)"
-
-$assessment = Invoke-RestMethod -Method Post `
-  -Uri "http://localhost:8000/api/targets/$($target.id)/assessments"
-Invoke-RestMethod -Method Get `
-  -Uri "http://localhost:8000/api/targets/$($target.id)/assessments"
-Invoke-RestMethod -Method Get `
-  -Uri "http://localhost:8000/api/assessments/$($assessment.id)"
+# Frontend test suite, typecheck, and production build (from frontend/)
+cd frontend
+npm run test
+npx tsc --noEmit
+npm run build
 ```
 
-Target names and URLs are trimmed at their boundaries; target URLs must be absolute HTTP or HTTPS URLs with a hostname. Assessment creation accepts no body and assigns `pending` status with server-generated timestamps. These endpoints only store and return metadata: they never contact the supplied target URL or start an assessment scan.
+For CI automation details and the 30-case synthetic rule evaluation matrix, see [docs/STAGE7_CI_AUTOMATION.md](docs/STAGE7_CI_AUTOMATION.md) and [docs/STAGE7_TESTING_EVALUATION.md](docs/STAGE7_TESTING_EVALUATION.md).
 
-## Frontend/backend connection
+---
 
-The frontend requests the health endpoint on page load and every five seconds. It displays **Backend Connected** when it receives the expected successful JSON response, and **Backend Disconnected** when the request fails or returns an unexpected response. FastAPI permits the local Vite origins `http://localhost:5173` and `http://127.0.0.1:5173` through development-only CORS settings.
+## M. Docker Compose Deployment
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for branch, review, commit, and handoff conventions. Local environment files, virtual environments, dependency directories, SQLite databases, and build output are ignored. Never commit credentials or secrets; `.env.example` files are templates for non-secret configuration only.
+The repository provides a local, single-host Docker Compose stack in [docker-compose.yml](docker-compose.yml) combining a non-root single-worker backend (`python:3.12-slim`) with an Nginx frontend (`nginx:1.27-alpine`) bound strictly to `127.0.0.1:8080`.
+
+Refer to the dedicated guide in [docs/STAGE7_DEPLOYMENT.md](docs/STAGE7_DEPLOYMENT.md) for:
+- Docker prerequisites and port requirements
+- Build, startup, shutdown, and rebuild commands
+- Container health checks and pre-start Alembic migrations
+- Persistent SQLite named-volume configuration, backup, and restore
+- Prefix-rewriting `/api` routing details and security boundaries
+
+---
+
+## N. Health and Readiness Endpoints
+
+Implemented in [backend/app/main.py](backend/app/main.py):
+
+- **`GET /api/health` (Liveness):** Returns HTTP `200` `{"status": "ok"}`. Confirms the FastAPI process is responding, independent of SQLite connectivity.
+- **`GET /api/health/db` (Readiness):** Calls `database_is_available()` in [backend/app/database.py](backend/app/database.py). Verifies the SQLite file exists on disk (without creating an empty 0-byte file) and executes `SELECT count(*) FROM sqlite_master`. Returns HTTP `200` `{"status": "ok", "database": "connected"}` or HTTP `503` `{"detail": {"status": "error", "database": "unavailable"}}`.
+  - *Scope note:* Readiness verifies file presence and SQLite catalog readability only; it does **not** prove migrations are current, tables exist, write locks are free, or background runner execution succeeds.
+
+---
+
+## O. Security Considerations and Limitations
+
+> [!CAUTION]
+> **Strict Security & Operational Boundaries:**
+> 1. **Simulated Transport Only (`FakeReconnaissanceTransport`):** Reconnaissance currently runs through the offline, deterministic `FakeReconnaissanceTransport`.
+> 2. **No Verified Live Network Scanning:** Live outbound HTTP scanning, DNS resolution, and TLS verification are not implemented or verified.
+> 3. **No Live-Scan Claims:** Simulated reconnaissance outcomes must not be represented as real-world target vulnerability scanning.
+> 4. **Incomplete Authentication & RBAC:** The application has no operator login, session tokens, API keys, or Role-Based Access Control on `/api/*` endpoints.
+> 5. **Empty Default Approval Store:** `create_default_assessment_runner()` creates an empty `InMemoryApprovalStore()`, so actual assessment execution fails closed (`authorization_denied`) through the default API without programmatic/test approvals.
+> 6. **Public Deployment Prohibited:** Do not expose this system to the public internet or untrusted networks until external/internal authentication, RBAC, and persistent authorization controls are implemented.
+> 7. **Restricted Local/Private Scope:** Intended only for localhost (`127.0.0.1`) evaluation or restricted internal networks behind a separately configured authenticating reverse proxy or private mesh (see [docs/STAGE7_PRODUCTION_HARDENING.md](docs/STAGE7_PRODUCTION_HARDENING.md)).
+> 8. **Pending Docker Runtime Verification:** Stage 7D container builds, startup, health checks, proxy routing, and volume persistence remain `NOT RUN — Docker unavailable` on the implementation workstation where Stage 7D was authored.
+
+---
+
+## P. Current Project Status
+
+| Stage | Roadmap Focus | Current Repository Status |
+| :--- | :--- | :--- |
+| **1. Project Setup & Foundation** | FastAPI, React/Vite, SQLite/Alembic schema, health checks | **Implemented** |
+| **2. Frontend Dashboard & Target Management** | Target & assessment CRUD workspace, runner API, report UI/exports | **Implemented** |
+| **3. Reconnaissance & Security Scanning** | Bounded contracts, policies, offline executor (`FakeReconnaissanceTransport`) | **Implemented as Offline Simulation Only** *(live network transport absent)* |
+| **4. AI-Based Vulnerability Analysis** | Deterministic transport/header rules (`WEB-TRANSPORT-001`, `WEB-HEADER-001..004`) | **Deterministic Rules Implemented; AI/ML Integration Pending** |
+| **5. Validation & Risk Assessment** | Grant derivation, destination policy, severity/risk calculation | **Implemented (Internal Contracts); External Auth/RBAC Incomplete** |
+| **6. Reporting & Complete System Integration** | Report service, remediation guidance, Markdown/JSON export, UI integration | **Implemented** |
+| **7. Testing, Evaluation & Final Deployment** | 7A Evaluation, 7B Hardening, 7C GitHub Actions CI, 7D Compose Packaging | **Implemented in Repository** *(Docker runtime execution pending)* |
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for team responsibilities, branch discipline, security boundaries, and publication approval requirements.
