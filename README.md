@@ -404,7 +404,7 @@ Implemented in [backend/app/main.py](backend/app/main.py):
 > 5. **Empty Default Approval Store:** `create_default_assessment_runner()` creates an empty `InMemoryApprovalStore()`, so actual assessment execution fails closed (`authorization_denied`) through the default API without programmatic/test approvals. Optional simulation mode approves `.test` hosts only and always uses the fake transport.
 > 6. **Public Deployment Prohibited:** Do not expose this system to the public internet or untrusted networks until external/internal authentication, RBAC, and persistent authorization controls are implemented.
 > 7. **Restricted Local/Private Scope:** Intended only for localhost (`127.0.0.1`) evaluation or restricted internal networks behind a separately configured authenticating reverse proxy or private mesh (see [docs/STAGE7_PRODUCTION_HARDENING.md](docs/STAGE7_PRODUCTION_HARDENING.md)).
-> 8. **Pending Docker Runtime Verification:** Stage 7D container builds, startup, health checks, proxy routing, and volume persistence remain `NOT RUN — Docker unavailable` on the implementation workstation where Stage 7D was authored.
+> 8. **Pending Docker Runtime Verification:** Docker Desktop is now installed on the implementation workstation (engine 29.10.2) and was used to run the pinned OWASP Juice Shop image for the controlled local lab demonstration; this says nothing about any other machine. The Stage 7D Compose stack itself remains `NOT RUN — stack not built`: container builds, startup, health checks, proxy routing, and volume persistence have not been executed or verified at runtime. No production deployment readiness is claimed.
 
 ---
 
