@@ -212,9 +212,13 @@ td .mode-badge { white-space: normal; }
 .report-finding-card { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
 .report-finding-card__header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .report-finding-card__title { margin: 0; font-size: 14px; }
-.report-finding-card__meta { display: flex; gap: 6px; }
+.report-finding-card__meta { display: flex; align-items: center; gap: 6px; }
 .report-finding-card__evidence { max-width: 72ch; margin: 8px 0 0; font-size: 13px; line-height: 1.5; }
 .finding-cell { min-width: 260px; }
+.cvss-cell { min-width: 230px; }
+.cvss-vector { overflow-wrap: anywhere; }
+.report-cvss { display: flex; align-items: baseline; gap: 4px 10px; margin-top: 8px; flex-wrap: wrap; font-size: 13px; }
+.report-cvss p { flex-basis: 100%; }
 .report-remediation-box { margin-top: 10px; padding: 12px; border-radius: 8px; background: var(--plane); font-size: 13px; line-height: 1.5; }
 .report-remediation-box h5 { margin: 0 0 6px; font-size: 13px; }
 .report-remediation-box p { margin-bottom: 6px; }

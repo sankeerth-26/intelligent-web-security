@@ -68,6 +68,8 @@ function finding(id: number, extra: Partial<FindingOverview>): FindingOverview {
     execution_mode: 'simulated',
     evidence_summary: null,
     remediation_title: 'Set a policy',
+    cvss: null,
+    cvss_note: 'Not scored — a missing header is not a proven vulnerability.',
     ...extra,
   }
 }
@@ -410,6 +412,84 @@ describe('SQL injection and XSS results', () => {
     api.getSystemInfo.mockResolvedValue({ ...system, simulation_mode: false })
     open('#/system')
     expect(await row()).toContain('Off')
+  })
+})
+
+describe('CVSS', () => {
+  const vector = 'CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N'
+  const scored = finding(1, {
+    severity: 'high',
+    cvss: { version: '3.1', score: 4.8, rating: 'Medium', vector },
+    cvss_note: 'Scenario-based estimate, not verified impact on this target.',
+  })
+  const unscored = finding(2, {})
+
+  it('has its own column, apart from severity and confidence', async () => {
+    api.getFindings.mockResolvedValue([scored, unscored])
+    open('#/findings')
+    const table = await screen.findByRole('table')
+    const headers = within(table).getAllByRole('columnheader').map((cell) => cell.textContent)
+    const [first, second] = within(table).getAllByRole('row').slice(1)
+    const cell = (row: HTMLElement, name: string) =>
+      within(row).getAllByRole('cell')[headers.indexOf(name)].textContent
+
+    expect(cell(first, 'Sentinel severity')).toBe('high')
+    expect(cell(first, 'Classification')).toContain('high confidence')
+    expect(cell(first, 'CVSS 3.1 base score')).toBe(
+      `4.8 Medium (scenario-based estimate)${vector}${scored.cvss_note}`,
+    )
+    expect(cell(second, 'CVSS 3.1 base score')).toBe(unscored.cvss_note)
+  })
+
+  it('keeps the severity filter on Sentinel severity', async () => {
+    api.getFindings.mockResolvedValue([scored])
+    open('#/findings')
+    const filter = await screen.findByLabelText('Sentinel severity')
+    fireEvent.change(filter, { target: { value: 'medium' } })
+    expect(screen.getByText('Showing 0 of 1')).not.toBeNull()
+    fireEvent.change(filter, { target: { value: 'high' } })
+    expect(screen.getByText('Showing 1 of 1')).not.toBeNull()
+  })
+
+  it('shows a whole score with one decimal, and zero as a score', async () => {
+    const score = (value: number, rating: 'None' | 'Critical') => ({
+      cvss: { version: '3.1', score: value, rating, vector },
+    })
+    api.getFindings.mockResolvedValue([
+      finding(1, score(10, 'Critical')),
+      finding(2, score(0, 'None')),
+    ])
+    open('#/findings')
+    expect(await screen.findByText(/^10\.0 Critical/)).not.toBeNull()
+    expect(screen.getByText(/^0\.0 None/)).not.toBeNull()
+  })
+
+  it('is shown on each finding of a report, and never on the overall risk', async () => {
+    api.getAssessmentReport.mockResolvedValue({
+      assessment_id: 7,
+      status: 'completed',
+      outcome: 'findings_detected',
+      generated_at: CREATED,
+      execution_mode: 'simulated',
+      summary: {
+        overall_risk: 'high',
+        risk_description: 'High.',
+        severity_counts: { high: 2 },
+        confirmed_findings: 2,
+        potential_findings: 0,
+        inconclusive_findings: 0,
+      },
+      findings: [scored, unscored].map((item) => ({ ...item, remediation: { title: 'Fix' } })),
+      recommendations: [],
+    })
+    open('#/reports/7')
+    const [first, second] = await screen.findAllByRole('group', { name: 'CVSS 3.1 base score' })
+    expect(first.textContent).toContain(
+      `4.8 Medium (scenario-based estimate)${vector}${scored.cvss_note}`,
+    )
+    expect(second.textContent).toBe(`CVSS 3.1 base score${unscored.cvss_note}`)
+    expect(screen.getByText('Risk: high')).not.toBeNull()
+    expect(screen.getAllByText('Sentinel severity')).toHaveLength(2)
   })
 })
 

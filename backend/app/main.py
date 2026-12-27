@@ -42,6 +42,7 @@ from app.reporting import (
     AssessmentNotFoundError,
     ReportExporter,
     ReportingService,
+    assess_cvss,
     classify_finding_status,
     describe_evidence,
     parse_and_validate_evidence,
@@ -51,6 +52,7 @@ from app.reporting.remediation import get_remediation_guidance
 from app.schemas import (
     AssessmentRead,
     AssessmentReportRead,
+    CvssScoreRead,
     DetectionRuleRead,
     FindingOverviewRead,
     FindingRead,
@@ -364,8 +366,15 @@ def list_all_findings(session: DbSession) -> list[FindingOverviewRead]:
         )
         .order_by(VulnerabilityFindingRecord.id.desc())
     )
-    return [
-        FindingOverviewRead(
+
+    def to_overview(
+        finding: VulnerabilityFindingRecord,
+        target: TargetApplication,
+        execution_mode: str,
+    ) -> FindingOverviewRead:
+        classification = classify_finding_status(finding.status).value
+        assessed = assess_cvss(finding.rule_id, classification)
+        return FindingOverviewRead(
             id=finding.id,
             assessment_id=finding.assessment_id,
             target_id=target.id,
@@ -373,7 +382,7 @@ def list_all_findings(session: DbSession) -> list[FindingOverviewRead]:
             rule_id=finding.rule_id,
             title=finding.title,
             category=finding.category,
-            classification=classify_finding_status(finding.status).value,
+            classification=classification,
             severity=rule_to_severity(finding.rule_id).value,
             confidence=finding.confidence,
             affected_component=redact_url(finding.affected_component),
@@ -386,9 +395,11 @@ def list_all_findings(session: DbSession) -> list[FindingOverviewRead]:
             remediation_title=get_remediation_guidance(
                 finding.remediation_reference, finding.rule_id
             ).title,
+            cvss=CvssScoreRead.model_validate(assessed.score) if assessed.score else None,
+            cvss_note=assessed.note,
         )
-        for finding, target, execution_mode in session.execute(statement)
-    ]
+
+    return [to_overview(*row) for row in session.execute(statement)]
 
 
 @app.get("/api/assessments/{assessment_id}", response_model=AssessmentRead)

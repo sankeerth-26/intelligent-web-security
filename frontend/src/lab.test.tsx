@@ -92,6 +92,8 @@ function finding(id: number, execution_mode: string) {
     execution_mode,
     evidence_summary: null,
     remediation_title: 'Set a policy',
+    cvss: null,
+    cvss_note: 'Not scored — a missing header is not a proven vulnerability.',
   }
 }
 

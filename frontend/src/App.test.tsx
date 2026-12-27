@@ -373,6 +373,8 @@ describe('target and assessment workspace', () => {
           status: 'confirmed_observation',
           classification: 'confirmed',
           evidence: { status: 'missing_header' },
+          cvss: null,
+          cvss_note: 'Not scored — a missing header is not a proven vulnerability.',
           remediation: {
             reference: 'REM-2C/v1/WEB-HEADER-002',
             title: 'Implement Content-Security-Policy (CSP)',
@@ -403,6 +405,7 @@ describe('target and assessment workspace', () => {
     expect(screen.getByText(/SIMULATED ASSESSMENT/)).not.toBeNull()
     expect(screen.getByText(/High-priority security vulnerabilities were detected/)).not.toBeNull()
     expect(screen.getByText('Missing Content-Security-Policy')).not.toBeNull()
+    expect(screen.getByText(/^Not scored — a missing header/)).not.toBeNull()
     expect(screen.getByText(/Safety Advisory Notice/)).not.toBeNull()
 
     // Clicking Hide report collapses the report view

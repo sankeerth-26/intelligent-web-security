@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { getFindings } from '../api'
 import {
   ClassificationBadge,
+  CvssDetails,
   EmptyState,
   ErrorNotice,
   ModeBadge,
@@ -102,7 +103,7 @@ export function FindingsPage() {
               </select>
             </label>
             <label>
-              Severity
+              Sentinel severity
               <select value={severity} onChange={(e) => setSeverity(e.target.value)}>
                 <option value="">All</option>
                 {severityOrder.map((value) => (
@@ -140,7 +141,8 @@ export function FindingsPage() {
                       <th scope="col">Mode</th>
                       <th scope="col">Category</th>
                       <th scope="col">Classification</th>
-                      <th scope="col">Severity</th>
+                      <th scope="col">Sentinel severity</th>
+                      <th scope="col">CVSS 3.1 base score</th>
                       <th scope="col">Target</th>
                       <th scope="col">Report</th>
                       <th scope="col">Recorded</th>
@@ -174,6 +176,9 @@ export function FindingsPage() {
                             severity={item.severity}
                             classification={item.classification}
                           />
+                        </td>
+                        <td className="cvss-cell">
+                          <CvssDetails item={item} />
                         </td>
                         <td>
                           <strong>{item.target_name}</strong>

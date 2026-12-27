@@ -3,6 +3,7 @@ import { downloadAssessmentReportExport, type AssessmentReport, type ExportForma
 import {
   BarList,
   ClassificationBadge,
+  CvssDetails,
   ModeBadge,
   RiskPill,
   SeverityBadge,
@@ -198,6 +199,7 @@ export function ReportView({
                   <h5 className="report-finding-card__title">{finding.title}</h5>
                   <div className="report-finding-card__meta">
                     <ClassificationBadge value={finding.classification} />
+                    <span className="field-hint">Sentinel severity</span>
                     <SeverityBadge
                       severity={finding.severity}
                       classification={finding.classification}
@@ -211,6 +213,10 @@ export function ReportView({
                 {finding.evidence_summary && (
                   <p className="report-finding-card__evidence">{finding.evidence_summary}</p>
                 )}
+                <div className="report-cvss" role="group" aria-label="CVSS 3.1 base score">
+                  <span className="field-hint">CVSS 3.1 base score</span>
+                  <CvssDetails item={finding} />
+                </div>
                 {finding.classification === 'inconclusive' ? (
                   <p className="field-hint">
                     The evidence was missing or contradictory, so this check neither found nor ruled
@@ -250,7 +256,10 @@ export function ReportView({
               <li key={item.reference} className="report-finding-card">
                 <div className="report-finding-card__header">
                   <h5 className="report-finding-card__title">{item.title}</h5>
-                  <SeverityBadge severity={item.severity} />
+                  <div className="report-finding-card__meta">
+                    <span className="field-hint">Sentinel severity</span>
+                    <SeverityBadge severity={item.severity} />
+                  </div>
                 </div>
                 <p className="field-hint">{item.summary}</p>
                 {item.configuration_example && (

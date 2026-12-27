@@ -9,6 +9,8 @@ from typing import Any, Mapping
 
 from app.execution_mode import ExecutionMode, checks_not_evaluated, notice_for
 
+from .cvss import CvssScore, assess_cvss
+
 
 class SeverityLevel(StrEnum):
     """Standardized finding vulnerability severity levels."""
@@ -116,11 +118,17 @@ class ReportFinding:
     created_at: datetime | None = None
     evidence_summary: str | None = None
     classification: str = field(init=False)
+    # Derived like the classification. Separate from severity and confidence.
+    cvss: CvssScore | None = field(init=False)
+    cvss_note: str = field(init=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self, "classification", classify_finding_status(self.status).value
         )
+        assessed = assess_cvss(self.rule_id, self.classification)
+        object.__setattr__(self, "cvss", assessed.score)
+        object.__setattr__(self, "cvss_note", assessed.note)
 
 
 @dataclass(frozen=True, slots=True)

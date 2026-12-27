@@ -200,7 +200,21 @@ export function failAssessment(assessmentId: number): Promise<Assessment> {
 
 export type FindingClassification = 'confirmed' | 'potential' | 'inconclusive'
 
-export type FindingOverview = {
+/** A scenario-based estimate, calculated by the backend from the vector of the rule. */
+export type CvssScore = {
+  version: string
+  score: number
+  rating: 'None' | 'Low' | 'Medium' | 'High' | 'Critical'
+  vector: string
+}
+
+export type CvssAssessment = {
+  /** Null when not scored; the note then reads "Not scored — <reason>". */
+  cvss: CvssScore | null
+  cvss_note: string
+}
+
+export type FindingOverview = CvssAssessment & {
   id: number
   assessment_id: number
   target_id: number
@@ -256,7 +270,7 @@ export type RemediationGuidance = {
   advisory_notice: string
 }
 
-export type ReportFinding = {
+export type ReportFinding = CvssAssessment & {
   id: number
   finding_id: string
   rule_id: string

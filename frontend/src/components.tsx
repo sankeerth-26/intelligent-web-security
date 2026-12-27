@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type {
   AssessmentStatus,
+  CvssAssessment,
   FindingClassification,
   OverallRiskLevel,
   SeverityLevel,
@@ -60,6 +61,20 @@ export function SeverityBadge({
     return <span className="severity-badge severity-badge--unrated">Not rated</span>
   }
   return <span className={`severity-badge severity-badge--${severity}`}>{severity}</span>
+}
+
+/** Plain text without a severity colour, because CVSS and Sentinel severity can differ. */
+export function CvssDetails({ item }: { item: CvssAssessment }) {
+  if (!item.cvss) return <span>{item.cvss_note}</span>
+  return (
+    <>
+      <strong>
+        {item.cvss.score.toFixed(1)} {item.cvss.rating} (scenario-based estimate)
+      </strong>
+      <code className="cvss-vector">{item.cvss.vector}</code>
+      <p className="field-hint">{item.cvss_note}</p>
+    </>
+  )
 }
 
 const modeDescriptions: Record<Mode, string> = {

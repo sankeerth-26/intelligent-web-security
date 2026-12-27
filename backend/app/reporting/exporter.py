@@ -286,9 +286,18 @@ class ReportExporter:
                 lines.append(f"- **Category**: {_format_inline_code(finding.category)}")
                 lines.append(f"- **Classification**: {_format_inline_code(finding.classification)}")
                 if finding.classification == FindingClassification.INCONCLUSIVE:
-                    lines.append("- **Severity**: not rated, because the check was inconclusive")
+                    lines.append("- **Sentinel Severity**: not rated, because the check was inconclusive")
                 else:
-                    lines.append(f"- **Severity**: {_format_inline_code(finding.severity)}")
+                    lines.append(f"- **Sentinel Severity**: {_format_inline_code(finding.severity)}")
+                if finding.cvss is None:
+                    lines.append(f"- **CVSS 3.1 Base Score**: {_escape_md_block_text(finding.cvss_note)}")
+                else:
+                    lines.append(
+                        "- **CVSS 3.1 Base Score (scenario-based estimate)**: "
+                        f"{finding.cvss.score:.1f} {finding.cvss.rating}"
+                    )
+                    lines.append(f"- **CVSS Vector**: {_format_inline_code(finding.cvss.vector)}")
+                    lines.append(f"- **CVSS Note**: {_escape_md_block_text(finding.cvss_note)}")
                 lines.append(f"- **Confidence**: {_format_inline_code(finding.confidence)}")
                 lines.append(f"- **Affected Component**: {_format_inline_code(finding.affected_component)}")
                 lines.append(f"- **Target Path**: {_format_inline_code(finding.target_path)}")
@@ -328,7 +337,7 @@ class ReportExporter:
                 lines.append("")
                 lines.append(f"- **Reference**: {_format_inline_code(rec.reference)}")
                 lines.append(f"- **Priority Tier**: {_format_inline_code(rec.priority)}")
-                lines.append(f"- **Severity**: {_format_inline_code(rec.severity)}")
+                lines.append(f"- **Sentinel Severity**: {_format_inline_code(rec.severity)}")
                 lines.append("")
                 lines.append(_escape_md_block_text(rec.summary))
                 lines.append("")

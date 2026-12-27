@@ -40,6 +40,7 @@ Security teams and researchers evaluating web applications need traceable target
 | **Vulnerability Detection Rules** | **Implemented (Deterministic)** | Five rule-based offline checks in `backend/app/vulnerability_detection.py` (`WEB-TRANSPORT-001`, `WEB-HEADER-001`, `WEB-HEADER-002`, `WEB-HEADER-003`, `WEB-HEADER-004`). |
 | **SQL Injection & XSS Rules** | **Simulated Only** | `WEB-SQLI-001` and `WEB-XSS-001` read hand-written synthetic pages for reserved `.test` hosts, and only in simulation mode (`backend/app/simulated_probes.py`). They send no input, contact no website and execute no script. Eight example hosts cover confirmed, potential, safe and inconclusive results. They do not measure accuracy on real sites; see their [known limits](docs/STAGE7_TESTING_EVALUATION.md#addendum-simulated-sql-injection-and-xss-checks). |
 | **Reporting & Export** | **Implemented** | Findings are classified as confirmed, potential or inconclusive, and only confirmed findings set the overall risk. An assessment completed by hand, without evaluated checks, is reported as risk unknown and never as clean. Failed reports name the cause, such as a denied authorization or an interruption. Credentials and query values in target URLs are left out of reports. Risk aggregation (`ReportingService`), remediation catalog, `GET /api/assessments/{id}/report`, and Markdown/JSON export via `GET /api/assessments/{id}/report/export`. |
+| **CVSS v3.1 Base Scores** | **Implemented as Scenario-Based Estimates** | The calculator and standard vectors follow the FIRST specification. Confirmed cleartext HTTP (4.8) and reflected XSS (6.1) findings show an estimate with its assumptions, not verified impact on a target. SQL injection is not scored, because the evidence does not show privileges or impact. Missing headers, unconfirmed and unknown findings are not scored either. Every missing score has a reason, and CVSS does not change Sentinel severity, confidence or overall risk. See [docs/CVSS.md](docs/CVSS.md). |
 | **AI/ML Vulnerability Analysis** | **Planned / Not Integrated** | No ML framework, LLM client, or trained model exists in the codebase or dependencies. |
 | **External User Auth & RBAC** | **Not Implemented** | No user accounts, login routes, API keys, JWT/session authentication, or role-based access control exist. |
 
@@ -139,6 +140,7 @@ flowchart TD
 │   │   └── reporting/
 │   │       ├── __init__.py
 │   │       ├── contracts.py
+│   │       ├── cvss.py
 │   │       ├── evidence.py
 │   │       ├── exporter.py
 │   │       ├── remediation.py
@@ -157,6 +159,7 @@ flowchart TD
 │       ├── test_api.py
 │       ├── test_assessment_reliability.py
 │       ├── test_authorization.py
+│       ├── test_cvss.py
 │       ├── test_execution.py
 │       ├── test_lab_assessment.py
 │       ├── test_lab_authorization.py
@@ -174,6 +177,7 @@ flowchart TD
 │       ├── test_vulnerability_detection.py
 │       └── test_vulnerability_service.py
 ├── docs/
+│   ├── CVSS.md
 │   ├── LAB_ASSESSMENT.md
 │   ├── STAGE7_CI_AUTOMATION.md
 │   ├── STAGE7_DEPLOYMENT.md

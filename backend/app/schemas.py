@@ -147,6 +147,17 @@ class FindingRead(BaseModel):
         return _as_utc(value)
 
 
+class CvssScoreRead(BaseModel):
+    """A scenario-based CVSS estimate, calculated from the vector of the rule."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    version: str
+    score: float
+    rating: str
+    vector: str
+
+
 class FindingOverviewRead(BaseModel):
     """A finding with its owning assessment and target, for cross-target views."""
 
@@ -166,6 +177,8 @@ class FindingOverviewRead(BaseModel):
     execution_mode: str
     evidence_summary: str | None = None
     remediation_title: str
+    cvss: CvssScoreRead | None
+    cvss_note: str
 
     @field_serializer("created_at")
     def serialize_created_at(self, value: datetime) -> datetime:
@@ -241,6 +254,8 @@ class ReportFindingRead(BaseModel):
     classification: str
     evidence_summary: str | None = None
     created_at: datetime | None = None
+    cvss: CvssScoreRead | None
+    cvss_note: str
 
     @field_serializer("created_at")
     def serialize_created_at(self, value: datetime | None) -> datetime | None:
