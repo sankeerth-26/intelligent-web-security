@@ -1,6 +1,7 @@
 """The only code in this application that opens an HTTP connection to a target.
 
-It sends GET requests from a fixed profile to one literal loopback address. The
+It sends GET requests from a fixed profile to one literal loopback address. Some
+profiles include fixed SQL injection test input; see ``lab_profile``. The
 address comes from the configuration, not from a target record, and every request
 is authorized by the session first. Page text never leaves this module.
 """
@@ -18,7 +19,14 @@ import httpx
 
 from app.execution.target import NormalizedTarget
 from app.lab import LAB_HOST, LabAuthorizationSession, LabOrigin
-from app.lab_profile import ProfileRequest
+from app.lab_probes import (
+    LabSqlObservation,
+    SearchReply,
+    check_normal_search,
+    judge_test,
+    read_search_reply,
+)
+from app.lab_profile import ProfileRequest, SqlInjectionTest
 
 from .contracts import (
     ALLOWED_METADATA_HEADERS,
@@ -171,7 +179,7 @@ class LabHttpTransport:
     ) -> LabResponse:
         async with client.stream(
             "GET",
-            self._origin.url + request.path,
+            self._origin.url + request.target,
             headers={
                 "accept": request.accept,
                 "accept-encoding": "identity",
@@ -213,7 +221,10 @@ class LabHttpTransport:
 
 
 class LabRun:
-    """Run the profile once: recognize the application, then read its page."""
+    """Run the profile once: recognize the application, then read its page.
+
+    Only after both succeeded may a profile send its test input.
+    """
 
     def __init__(
         self,
@@ -226,6 +237,8 @@ class LabRun:
         self._session = session
         self._sleep = sleep
         self.target_version: str | None = None
+        # Stays None unless the whole test ran or was found impossible.
+        self.sql_observation: LabSqlObservation | None = None
 
     @property
     def request_count(self) -> int:
@@ -243,7 +256,7 @@ class LabRun:
         version = (
             profile.read_version(identity.body) if identity.status_code == 200 else None
         )
-        if version is None:
+        if version is None or not profile.supports(version):
             raise ReconnaissanceTransportError(ReconErrorCode.TARGET_NOT_RECOGNIZED)
 
         await self._sleep(PAUSE_SECONDS)
@@ -253,9 +266,36 @@ class LabRun:
         if page.status_code != 200 or profile.page_marker.encode() not in page.body:
             raise ReconnaissanceTransportError(ReconErrorCode.TARGET_NOT_RECOGNIZED)
         self.target_version = version
+        if profile.sql_injection is not None:
+            self.sql_observation = await self._test_sql_injection(
+                profile.sql_injection, max_response_bytes
+            )
         return TransportResponse(
             status_code=page.status_code,
             content_type=page.headers.get("content-type"),
             bytes_received=len(page.body),
             headers=page.headers,
         )
+
+    async def _test_sql_injection(
+        self, test: SqlInjectionTest, max_response_bytes: int
+    ) -> LabSqlObservation:
+        async def search(request: ProfileRequest) -> SearchReply:
+            await self._sleep(PAUSE_SECONDS)
+            response = await self._transport.send(
+                self._session, request, max_response_bytes=max_response_bytes
+            )
+            return read_search_reply(
+                response.status_code, response.headers.get("content-type"), response.body
+            )
+
+        normal = await search(test.normal)
+        verdict = check_normal_search(normal, await search(test.normal_repeat))
+        if verdict is None:
+            quote = await search(test.quote)
+            pairs = [
+                (await search(true), await search(false)) for true, false in test.pairs
+            ]
+            verdict = judge_test(normal, quote, pairs)
+        parameter, _ = test.normal.search
+        return LabSqlObservation(test.normal.path, parameter, *verdict)

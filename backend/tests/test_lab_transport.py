@@ -18,7 +18,7 @@ from app.lab import (
     LabAuthorizationSession,
     LabOrigin,
 )
-from app.lab_profile import JUICE_SHOP
+from app.lab_profile import JUICE_SHOP, JUICE_SHOP_SQLI
 from app.models import utc_now
 from app.reconnaissance.contracts import (
     MAX_RESPONSE_BYTES,
@@ -43,13 +43,13 @@ def no_network(monkeypatch):
     block_network(monkeypatch)
 
 
-def new_session(is_running=lambda: True):
+def new_session(is_running=lambda: True, profile=JUICE_SHOP):
     now = utc_now()
     return LabAuthorizationSession(
         session_id="lab-test",
         approval=LabApproval(1, 1, now, now + SESSION_LIFETIME),
         origin=LAB,
-        profile=JUICE_SHOP,
+        profile=profile,
         expires_at=now + SESSION_LIFETIME,
         _is_running=is_running,
         _clock=utc_now,
@@ -125,6 +125,29 @@ def test_the_exact_bytes_and_address(monkeypatch):
         b"connection: close",
         b"user-agent: sentinel-local-lab/1",
     }
+
+
+def test_the_exact_encoding_of_the_test_input():
+    lines = []
+    for request in JUICE_SHOP_SQLI.sql_injection.requests:
+        wire = Wire(OK)
+        send(
+            wire.transport(),
+            session=new_session(profile=JUICE_SHOP_SQLI),
+            request=request,
+        )
+        assert wire.connections == [("127.0.0.1", 3000)]
+        lines.append(wire.sent.split(b"\r\n")[0].decode())
+    start, end = "GET /rest/products/search?q=apple", " HTTP/1.1"
+    assert lines == [
+        f"{start}{end}",
+        f"{start}{end}",
+        f"{start}%27{end}",
+        f"{start}%25%27%20AND%20%271%25%27%3D%271{end}",
+        f"{start}%25%27%20AND%20%271%25%27%3D%272{end}",
+        f"{start}%25%27%20AND%20%277%25%27%3D%277{end}",
+        f"{start}%25%27%20AND%20%277%25%27%3D%278{end}",
+    ]
 
 
 def test_the_default_client_ignores_the_environment(monkeypatch):

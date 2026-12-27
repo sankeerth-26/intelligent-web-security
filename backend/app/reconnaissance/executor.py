@@ -97,7 +97,8 @@ class _Stage2AReconExecutor:
                 if name in EVALUATED_SECURITY_HEADERS
             }
             # Only the fake transport can supply page text, so no other transport
-            # can ever feed the SQL injection and XSS rules.
+            # can ever feed the simulated SQL injection and XSS rules. The lab has its
+            # own SQL injection rule and evidence; see ``lab_probes``.
             if isinstance(self._transport, FakeReconnaissanceTransport):
                 fixture = self._transport.get_probe_fixture(context.target)
                 if fixture is not None:

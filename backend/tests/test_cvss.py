@@ -227,6 +227,21 @@ def test_an_unknown_rule_is_not_scored():
     assert decision.note == "Not scored \u2014 no justified CVSS vector is defined for this rule."
 
 
+@pytest.mark.parametrize("evidence", [None, {}, {"synthetic": True}, {"raw": "x"}])
+def test_only_lab_evidence_changes_the_sql_injection_reason(evidence):
+    simulated = assess_cvss("WEB-SQLI-001", "confirmed", evidence)
+    assert simulated is RULE_CVSS["WEB-SQLI-001"]
+    lab = assess_cvss("WEB-SQLI-001", "confirmed", {"synthetic": False})
+    assert lab.score is None
+    assert lab.note.startswith(
+        "Not scored \u2014 insufficient evidence to determine CVSS impact. "
+    )
+    assert "without a login, not which data could be read" in lab.note
+    for rule_id in RULE_CVSS.keys() - {"WEB-SQLI-001"}:
+        decision = assess_cvss(rule_id, "confirmed", {"synthetic": False})
+        assert decision is RULE_CVSS[rule_id]
+
+
 # --- stored findings and outputs --------------------------------------------------------
 
 

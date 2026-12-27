@@ -1,19 +1,50 @@
 # Local Lab Assessment
 
-Lab mode lets Sentinel read two public pages of one deliberately vulnerable application on this computer. It is **off by default**. Every other assessment stays simulated.
+Lab mode lets Sentinel read two public pages of one deliberately vulnerable application on this computer. A second profile, which must be chosen separately, also [tests one search field for SQL injection](#sql-injection-profile). Lab mode is **off by default**. Every other assessment stays simulated.
 
-**Status:** the backend and the [dashboard](#dashboard) are implemented. The automated tests use mock HTTP only. On 27 December 2026, lab mode was also used in a [supervised demonstration](#supervised-demonstration-27-december-2026) against OWASP Juice Shop 20.5.0. Keep it off except for a supervised run.
+**Status:** the backend and the [dashboard](#dashboard) are implemented. The automated tests use mock HTTP only. On 27 December 2026, lab mode was also used in a [supervised demonstration](#supervised-demonstration-27-december-2026) against OWASP Juice Shop 20.5.0, with the default profile only. **The SQL injection profile has not been used with a real Juice Shop.** Keep lab mode off except for a supervised run.
 
 This is a demonstration on one deliberately vulnerable application. It does not show that Sentinel is ready for production or how accurate it is on other websites.
 
 ## What a lab run does
 
+With the default profile, `juice-shop-1`:
+
 1. `GET /rest/admin/application-version` must return a version number.
 2. `GET /` must return a page titled "OWASP Juice Shop". The five header and transport rules read its response headers.
 
-Nothing else is requested. The two paths are fixed in `backend/app/lab_profile.py`; no API, setting or database value can add one.
+Nothing else is requested. All requests are fixed in `backend/app/lab_profile.py`; no API, setting or database value can add one. `LAB_PROFILE` only chooses between the two profiles.
 
-**SQL injection and cross-site scripting are not evaluated.** No test input is sent. Reports say so, and such a report is never rated "none". Most Juice Shop XSS runs in the browser, so HTTP requests alone could not prove or rule it out.
+**This profile does not evaluate SQL injection or cross-site scripting.** No test input is sent. Reports say so, and such a report is never rated "none". Most Juice Shop XSS runs in the browser, so HTTP requests alone could not prove or rule it out.
+
+## SQL injection profile
+
+`LAB_PROFILE=juice-shop-sqli-1` adds a test of one input: the parameter `q` of `GET /rest/products/search`, without a login. Cross-site scripting stays not evaluated.
+
+**Before any test input is sent**, the run must have a valid approval, reach the exact address, read version `20.5.0`, find the expected page title, and get the same non-empty result from two normal searches. A wrong address, version or title fails the run at once. An unusable normal search ends the test as inconclusive.
+
+| Request | Input | If the input changes the query |
+| :--- | :--- | :--- |
+| 3, 4 | `apple` | Normal results, twice the same |
+| 5 | `apple'` | SQL syntax error |
+| 6, 7 | `apple%' AND '1%'='1`, then `apple%' AND '1%'='2` | Normal results, then none |
+| 8, 9 | `apple%' AND '7%'='7`, then `apple%' AND '7%'='8` | Normal results, then none |
+
+| Result | Evidence | Confidence |
+| :--- | :--- | :--- |
+| Confirmed | A recognized SQLite syntax error **and** both pairs as predicted | High |
+| Potential | Only the error, or only both pairs | Medium |
+| Inconclusive | An unusable reply, or results without a pattern | Low |
+| No finding | The same results for every test input, without an error | |
+
+A general database error is not recognized as a syntax error, and even a recognized one never confirms anything alone. A stop, a timeout, a lost connection or an oversized reply fails the whole run, without findings.
+
+- **Non-destructive, not strictly read-only.** The conditions can only keep or remove normal results. There is no `UNION`, comment, second statement or data extraction. However, the database error of request 5 is expected to mark Juice Shop's "Error Handling" challenge as solved. That state belongs to the running container.
+- **Stored:** the endpoint, the parameter name and a fixed signal. Replies, error messages and test input are not stored, logged or exported. The approval window and the System page show the input, so that it is known before approval.
+- **Rating:** a confirmed finding is Critical in Sentinel. Its CVSS entry stays "Not scored", because the impact is not tested; see [CVSS.md](CVSS.md).
+- **Scope of the result:** reports list SQL injection in every other input as not evaluated, so no finding does not mean that the application is safe.
+
+The inputs were written from the published source code of Juice Shop 20.5.0. Automated tests run them against that query in an in-memory SQLite table. The format of the real error reply is still an assumption: if it differs, the result is at most potential.
 
 ## Safeguards
 
@@ -24,8 +55,8 @@ Nothing else is requested. The two paths are fixed in `backend/app/lab_profile.p
 | Starting without permission | Each run needs its own approval: five minutes, one use, in memory only. |
 | Another website approving a run | Approvals must be JSON, with a local `Host` and an allowed `Origin`. |
 | Continuing after a stop | A separate session is checked before every request. It ends on "Stop run", after 45 seconds, when the backend is asked to stop (Ctrl+C) and on restart. A request already sent may take up to 5 seconds to end. |
-| Too much traffic | At most 10 requests per run (two are used), one at a time, 5 seconds each, 30 seconds in total, 256 KB per reply, one lab run at a time. A stopped run keeps the lab until its last request has ended. |
-| Wrong application on the port | The version and the page title must match, or the run fails. |
+| Too much traffic | At most 10 requests per run (two are used, or nine with the SQL injection profile), one at a time, 5 seconds each, 30 seconds in total, 256 KB per reply, one lab run at a time. A stopped run keeps the lab until its last request has ended. |
+| Wrong application on the port | There must be a version and the expected page title, or the run fails. The SQL injection profile accepts version 20.5.0 only. |
 | Mixing real and simulated results | The server stores the mode when it creates the assessment. A failed lab run stays a failed lab run; it never uses synthetic data. |
 | Keeping sensitive content | Page text stays in memory during the request. Only the findings, mode, profile and application version are stored. |
 
@@ -68,6 +99,8 @@ python -m alembic upgrade head
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
+This uses the default profile. To test for SQL injection, also set `$env:LAB_PROFILE = "juice-shop-sqli-1"` before starting the backend, after a separate approval. Remove it afterwards with `Remove-Item Env:LAB_PROFILE`. A pending assessment can only be approved with the profile it was created with.
+
 1. On the Targets page, select "OWASP Juice Shop" under "Use the configured local lab", save the target and create an assessment. Its badge must say "Local lab assessment".
 2. Select "Review and approve", compare the address and limits, tick the confirmation and approve.
 3. Select "Start assessment" within five minutes. "Stop run" ends a run early.
@@ -107,7 +140,7 @@ These are missing protections, not proof that an attack would succeed.
 
 **What this does not show**
 
-- **SQL injection and XSS were not tested.** No test input was sent, and the reports list both as not evaluated.
+- **SQL injection and XSS were not tested.** The SQL injection profile did not exist yet. No test input was sent, and the reports list both as not evaluated.
 - The `lab_busy` refusal of a second run is verified by automated tests only.
 - One completed run on one application says nothing about accuracy elsewhere.
 
@@ -142,5 +175,7 @@ Closing the dialog after approving does not withdraw the approval. It ends by it
 ## Remaining limits
 
 - There are no user accounts. An approval records intent, not identity: any program on this computer can send one.
-- Another program listening on the configured port would receive one harmless GET request before the identity check stops the run.
+- Another program listening on the configured port would receive one harmless GET request before the identity check stops the run. A program that imitates Juice Shop 20.5.0 would also receive the test input.
+- The SQL injection profile tests one known input of one version. It says nothing about other inputs, applications or general accuracy.
+- A SQL injection finding names the search endpoint as its affected component, but its target path is `/`, the path of the assessment.
 - Real connections, a real timeout and the real replies of Juice Shop were seen only in the four runs above. The refusal of a second run, a failed close and most other failures are checked with mock HTTP only.

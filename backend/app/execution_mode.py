@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+from app.lab_profile import LAB_PROFILES
+
 
 class ExecutionMode(StrEnum):
     SIMULATED = "simulated"
@@ -22,21 +24,29 @@ LOCAL_LAB_NOTICE = (
 )
 
 
-# No lab profile sends test input yet. When one does, decide this per profile, so
-# that older reports keep saying what was really checked.
-_LAB_NOT_EVALUATED = (
-    "SQL injection (no test input is sent)",
-    "cross-site scripting, including browser-based XSS (needs a browser)",
-)
+_XSS_NOT_EVALUATED = "cross-site scripting, including browser-based XSS (needs a browser)"
 
 
-def checks_not_evaluated(mode: str, *, rules_ran: bool) -> tuple[str, ...]:
-    """Name the checks that a lab report must not appear to cover."""
+def checks_not_evaluated(
+    mode: str, *, rules_ran: bool, lab_profile: str | None = None
+) -> tuple[str, ...]:
+    """Name the checks that a lab report must not appear to cover.
+
+    This follows the stored profile, so older reports keep saying what was checked.
+    """
     if mode != ExecutionMode.LOCAL_LAB:
         return ()
     if not rules_ran:
         return ("all security checks (the rules did not run)",)
-    return _LAB_NOT_EVALUATED
+    profile = LAB_PROFILES.get(lab_profile or "")
+    test = profile.sql_injection if profile is not None else None
+    if test is None:
+        return ("SQL injection (no test input is sent)", _XSS_NOT_EVALUATED)
+    parameter, _ = test.normal.search
+    return (
+        f"SQL injection in any input other than {parameter} of {test.normal.path}",
+        _XSS_NOT_EVALUATED,
+    )
 
 
 def notice_for(mode: str) -> str:

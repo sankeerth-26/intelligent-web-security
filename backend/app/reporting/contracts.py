@@ -126,7 +126,7 @@ class ReportFinding:
         object.__setattr__(
             self, "classification", classify_finding_status(self.status).value
         )
-        assessed = assess_cvss(self.rule_id, self.classification)
+        assessed = assess_cvss(self.rule_id, self.classification, self.evidence)
         object.__setattr__(self, "cvss", assessed.score)
         object.__setattr__(self, "cvss_note", assessed.note)
 
@@ -181,5 +181,6 @@ class AssessmentReport:
             checks_not_evaluated(
                 self.execution_mode,
                 rules_ran=checks_were_evaluated(self.status, self.outcome),
+                lab_profile=self.lab_profile,
             ),
         )

@@ -278,7 +278,9 @@ class ReportingService:
 
         rules_ran = checks_were_evaluated(assessment.status, assessment.outcome)
         not_evaluated = checks_not_evaluated(
-            assessment.execution_mode, rules_ran=rules_ran
+            assessment.execution_mode,
+            rules_ran=rules_ran,
+            lab_profile=assessment.lab_profile,
         )
         if not_evaluated and rules_ran:
             # Checks that did not run must never look like a clean result.

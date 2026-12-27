@@ -11,7 +11,9 @@ https://www.first.org/cvss/v3.1/specification-document
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 CVSS_VERSION = "3.1"
 _PREFIX = f"CVSS:{CVSS_VERSION}"
@@ -156,16 +158,28 @@ RULE_CVSS: dict[str, RuleCvss] = {
     ),
 }
 
+# The lab test sends no login, so the reason above would say too little about it.
+_LAB_SQLI = _not_scored(
+    "insufficient evidence to determine CVSS impact. The test shows that input changes a "
+    "database query without a login, not which data could be read, changed or deleted."
+)
 
-def assess_cvss(rule_id: str, classification: str) -> RuleCvss:
+
+def assess_cvss(
+    rule_id: str, classification: str, evidence: Mapping[str, Any] | None = None
+) -> RuleCvss:
     """Return the score for a finding, or the reason why it has none.
 
     A finding without a score is never given 0.0, which would mean "no impact".
+    ``evidence`` only selects the reason for SQL injection found in the local lab.
     """
     if classification == "potential":
         return _not_scored("only confirmed findings can get a score, and this one needs review.")
     if classification != "confirmed":
         return _not_scored("the check was inconclusive.")
+    # Simulated findings say True here, and other findings say nothing.
+    if rule_id.strip() == "WEB-SQLI-001" and (evidence or {}).get("synthetic") is False:
+        return _LAB_SQLI
     return RULE_CVSS.get(
         rule_id.strip(), _not_scored("no justified CVSS vector is defined for this rule.")
     )

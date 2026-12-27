@@ -1,10 +1,33 @@
-import type { SystemInfo } from '../api'
+import type { LocalLab, SystemInfo } from '../api'
 import { ErrorNotice, PageHeader, SeverityBadge } from '../components'
 
 type Capability = {
   name: string
   state: 'Available' | 'Simulated' | 'On' | 'Off' | 'Not available'
   detail: string
+}
+
+const SQL_INJECTION_PROFILE = 'juice-shop-sqli-1'
+
+/** "On" means that the setting allows the test, not that it was ever run. */
+function localLabSqlInjection(lab: LocalLab | null): Capability {
+  const name = 'SQL injection test in the local lab'
+  if (lab?.profile === SQL_INJECTION_PROFILE) {
+    return {
+      name,
+      state: 'On',
+      detail:
+        `Profile ${lab.profile} is active. An approved run sends the fixed test input listed below ` +
+        `to one search field of ${lab.application}. XSS is not tested. This setting is not a test result.`,
+    }
+  }
+  return {
+    name,
+    state: 'Off',
+    detail:
+      (lab ? `Active profile: ${lab.profile}. Local lab assessments do not test for SQL injection. ` : '') +
+      `Available only with the local lab and its separate profile ${SQL_INJECTION_PROFILE}.`,
+  }
 }
 
 function capabilities(system: SystemInfo): Capability[] {
@@ -35,9 +58,10 @@ function capabilities(system: SystemInfo): Capability[] {
       name: 'SQL injection and XSS checks',
       state: system.simulation_mode ? 'Simulated' : 'Off',
       detail: system.simulation_mode
-        ? 'Read synthetic pages for the examples below. Local lab assessments do not include them.'
-        : 'These checks run only in simulation mode. Local lab assessments do not include them.',
+        ? 'Read synthetic pages for the examples below. They test no real application.'
+        : 'These simulated checks run only in simulation mode. They test no real application.',
     },
+    localLabSqlInjection(system.local_lab),
     {
       name: 'Simulation mode',
       state: system.simulation_mode ? 'On' : 'Off',

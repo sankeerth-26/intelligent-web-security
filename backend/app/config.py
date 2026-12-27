@@ -13,6 +13,8 @@ from typing import Mapping
 
 from sqlalchemy.engine import make_url
 
+from app.lab_profile import DEFAULT_LAB_PROFILE, LAB_PROFILES
+
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DATABASE_PATH = BACKEND_DIR / "data" / "intelligent_web_security.db"
 DEFAULT_DATABASE_URL = f"sqlite:///{DEFAULT_DATABASE_PATH.as_posix()}"
@@ -287,6 +289,14 @@ def parse_lab_origin(raw: str | None) -> str | None:
     return value
 
 
+def parse_lab_profile(raw: str | None) -> str:
+    """Return the chosen lab profile. Unset means the one without test input."""
+    value = (raw or "").strip() or DEFAULT_LAB_PROFILE
+    if value not in LAB_PROFILES:
+        raise ValueError(f"LAB_PROFILE must be one of: {', '.join(LAB_PROFILES)}.")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     """Immutable application settings container."""
@@ -296,6 +306,7 @@ class Settings:
     environment: str = "development"
     simulation_mode: bool = False
     lab_target_origin: str | None = None
+    lab_profile: str = DEFAULT_LAB_PROFILE
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -322,6 +333,7 @@ class Settings:
                 "SIMULATION_MODE", source.get("SIMULATION_MODE")
             ),
             lab_target_origin=parse_lab_origin(source.get("LAB_TARGET_ORIGIN")),
+            lab_profile=parse_lab_profile(source.get("LAB_PROFILE")),
         )
 
 

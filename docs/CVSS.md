@@ -17,7 +17,7 @@ CVSS does not change the other three.
 
 - An estimate is never presented as proof of privileges, attack requirements or impact. Worst-case values are not used to fill gaps.
 - **HTTP and reflected XSS** are the two approved estimates. Each describes a typical scenario, and its assumptions are shown with the score.
-- **SQL injection** gets a vector only if the evidence states the required privileges and the impact. The current simulated examples do not: they contain only page text.
+- **SQL injection** gets a vector only if the evidence states the required privileges and the impact. The simulated examples do not: they contain only page text. The local lab test does not either: it needs no login, but it does not test what could be read, changed or deleted.
 - Only confirmed findings can get a score. Potential and inconclusive findings, and findings of unknown rules, are not scored.
 - "Not scored" is never shown as 0.0, because that would mean "no impact".
 - The simulated or local lab label of a finding stays beside its CVSS entry.
@@ -27,7 +27,8 @@ CVSS does not change the other three.
 | Rule | CVSS | Reason |
 | :--- | :--- | :--- |
 | `WEB-TRANSPORT-001` | 4.8 Medium, estimate | See the assumptions below |
-| `WEB-SQLI-001` | Not scored | In synthetic pages, input changes a database query. Unknown: whether a login is needed (PR), and what could be read, changed or deleted (C, I, A). |
+| `WEB-SQLI-001`, simulated | Not scored | In synthetic pages, input changes a database query. Unknown: whether a login is needed (PR), and what could be read, changed or deleted (C, I, A). |
+| `WEB-SQLI-001`, local lab | Not scored | Input changes a database query without a login. Unknown: what could be read, changed or deleted (C, I, A). |
 | `WEB-XSS-001` | 6.1 Medium, estimate | See the assumptions below |
 | `WEB-HEADER-001` to `WEB-HEADER-004` | Not scored | A missing or weak protective header is not by itself a proven vulnerability, so there is no impact to rate. |
 

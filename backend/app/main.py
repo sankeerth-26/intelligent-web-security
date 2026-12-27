@@ -66,7 +66,7 @@ from app.schemas import (
 )
 from app.simulation import SYNTHETIC_SCENARIOS
 from app.url_privacy import mask_path, redact_url
-from app.vulnerability_detection import DEFAULT_RULES, SIMULATION_RULES
+from app.vulnerability_detection import DEFAULT_RULES, SIMULATION_RULES, RuleId
 
 logger = logging.getLogger(__name__)
 
@@ -139,9 +139,13 @@ async def lifespan(app: FastAPI):
             app.state.assessment_runner = create_default_assessment_runner(
                 simulation_mode=settings.simulation_mode,
                 lab_target_origin=settings.lab_target_origin,
+                lab_profile=settings.lab_profile,
             )
             if settings.lab_target_origin is not None:
-                logger.warning("Local lab mode is enabled for one loopback address.")
+                logger.warning(
+                    "Local lab mode is enabled for one loopback address, with profile %s.",
+                    settings.lab_profile,
+                )
     lab = _lab_registry(getattr(app.state, "assessment_runner", None))
     with _stop_lab_on_signal(lab):
         yield
@@ -245,6 +249,7 @@ def system_info(runner: RunnerDep = None) -> SystemInfoRead:
     """Describe the active configuration and what this system can really do."""
     simulation_mode = runner is not None and runner.simulation_mode
     lab = _lab_registry(runner)
+    lab_tests_sql_injection = lab is not None and lab.profile.sql_injection is not None
     return SystemInfoRead(
         environment=settings.environment,
         database_available=database_is_available(),
@@ -259,7 +264,10 @@ def system_info(runner: RunnerDep = None) -> SystemInfoRead:
                 category=rule.category,
                 severity=rule_to_severity(rule.rule_id).value,
             )
-            for rule in (SIMULATION_RULES if simulation_mode else DEFAULT_RULES)
+            for rule in SIMULATION_RULES
+            if simulation_mode
+            or rule in DEFAULT_RULES
+            or (lab_tests_sql_injection and rule.rule_id == RuleId.WEB_SQLI_001)
         ],
         simulation_targets=[
             SimulationTargetRead(url=s.url, description=s.description)
@@ -271,7 +279,7 @@ def system_info(runner: RunnerDep = None) -> SystemInfoRead:
             origin=lab.origin.url,
             application=lab.profile.application,
             profile=lab.profile.profile_id,
-            requests=[f"GET {request.path}" for request in lab.profile.requests],
+            requests=[request.description for request in lab.profile.requests],
             max_requests=MAX_LAB_REQUESTS,
             approval_seconds=int(APPROVAL_LIFETIME.total_seconds()),
             confirmation=LAB_CONFIRMATION,
@@ -373,7 +381,8 @@ def list_all_findings(session: DbSession) -> list[FindingOverviewRead]:
         execution_mode: str,
     ) -> FindingOverviewRead:
         classification = classify_finding_status(finding.status).value
-        assessed = assess_cvss(finding.rule_id, classification)
+        evidence = parse_and_validate_evidence(finding.evidence)
+        assessed = assess_cvss(finding.rule_id, classification, evidence)
         return FindingOverviewRead(
             id=finding.id,
             assessment_id=finding.assessment_id,
@@ -389,9 +398,7 @@ def list_all_findings(session: DbSession) -> list[FindingOverviewRead]:
             target_path=mask_path(finding.target_path),
             created_at=finding.created_at,
             execution_mode=execution_mode,
-            evidence_summary=describe_evidence(
-                parse_and_validate_evidence(finding.evidence)
-            ),
+            evidence_summary=describe_evidence(evidence),
             remediation_title=get_remediation_guidance(
                 finding.remediation_reference, finding.rule_id
             ).title,

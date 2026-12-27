@@ -30,6 +30,34 @@ _SIGNAL_TEXT = {
     "pages_differ_without_a_pattern": (
         "The pages changed with the input, but not in a way that shows how it is used."
     ),
+    # SQL injection in the local lab
+    "lab_sql_error_and_repeated_difference": (
+        "A quote character caused a SQL syntax error. In two separate pairs of searches, "
+        "a true condition returned the normal results and a false one returned none."
+    ),
+    "lab_sql_error_only": (
+        "A quote character caused a SQL syntax error, but the true and false conditions "
+        "did not both behave as a changed query would. This is not proof."
+    ),
+    "lab_repeated_difference_only": (
+        "In two separate pairs of searches, a true condition returned the normal results "
+        "and a false one returned none, but no SQL syntax error was recognized."
+    ),
+    "lab_normal_search_not_usable": (
+        "The normal search did not return a readable result list, so no test input was sent."
+    ),
+    "lab_normal_search_unstable": (
+        "Two identical normal searches returned different results, so no test input was sent."
+    ),
+    "lab_normal_search_empty": (
+        "The normal search returned no results, so no test input was sent."
+    ),
+    "lab_test_reply_not_usable": (
+        "At least one reply to the test input could not be read, so there is no result."
+    ),
+    "lab_replies_without_a_pattern": (
+        "The results changed with the test input, but not in a way that shows how it is used."
+    ),
     # Cross-site scripting
     "unescaped_as_page_markup": (
         "The test marker came back unescaped and became an element of the page."

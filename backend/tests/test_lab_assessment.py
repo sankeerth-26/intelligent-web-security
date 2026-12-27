@@ -685,6 +685,7 @@ def test_startup_uses_the_setting_and_shutdown_ends_the_session(monkeypatch):
     revoked = []
     with TestClient(app):
         assert built["lab_target_origin"] == ORIGIN
+        assert built["lab_profile"] == "juice-shop-1"
         registry = app.state.assessment_runner.lab_registry
         monkeypatch.setattr(registry, "revoke_all", lambda: revoked.append(True))
     assert revoked == [True]

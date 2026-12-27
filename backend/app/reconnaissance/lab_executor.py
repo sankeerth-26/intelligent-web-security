@@ -9,6 +9,7 @@ from app.lab import (
     LabAuthorizationSession,
     LabDestinationPolicy,
 )
+from app.lab_probes import LabSqlObservation
 
 from .contracts import ReconnaissanceRequest
 from .executor import ReconnaissanceExecutor, _Stage2AReconExecutor
@@ -39,12 +40,20 @@ class LabReconnaissanceExecutor(ReconnaissanceExecutor):
         *,
         grant_provider: AssessmentGrantProvider,
     ) -> None:
+        self._run = LabRun(transport, session)
         super().__init__(
-            LabRun(transport, session),
+            self._run,
             grant_provider=grant_provider,
             resolver=LabAddressResolver(),
             destination_policy=LabDestinationPolicy(session.origin),
         )
+
+    def sql_observation(self) -> LabSqlObservation | None:
+        """The result of the SQL injection test, or None if it did not finish.
+
+        It is kept apart from ``probe_evidence``, which is for synthetic pages only.
+        """
+        return self._run.sql_observation
 
     def _create_adapter(self, request: ReconnaissanceRequest) -> _LabRequestExecutor:
         return _LabRequestExecutor(request, self._transport, request.limits)

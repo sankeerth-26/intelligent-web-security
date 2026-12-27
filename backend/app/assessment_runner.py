@@ -20,7 +20,7 @@ from app.authorization.provider import AssessmentGrantProvider
 from app.execution.target import normalize_target_url
 from app.execution_mode import ExecutionMode
 from app.lab import LabAuthorizationRegistry, LabAuthorizationSession, LabOrigin
-from app.lab_profile import JUICE_SHOP
+from app.lab_profile import DEFAULT_LAB_PROFILE, LAB_PROFILES
 from app.models import Assessment, TargetApplication, VulnerabilityFindingRecord, utc_now
 from app.pipeline import PipelineResult, SecurityPipeline
 from app.reconnaissance.contracts import (
@@ -37,6 +37,7 @@ from app.simulation import SYNTHETIC_SCENARIOS, SimulationApprovalIssuer
 from app.vulnerability_detection import (
     DEFAULT_RULES,
     SIMULATION_RULES,
+    LabSqli001Rule,
     VulnerabilityDetector,
 )
 from app.vulnerability_service import ServiceOutcome
@@ -195,8 +196,11 @@ class AssessmentRunner:
             lab_session,
             grant_provider=AssessmentGrantProvider(session, self.lab_registry),
         )
-        # DEFAULT_RULES only: the SQL injection and XSS rules read synthetic pages.
-        return SecurityPipeline(executor, detector=VulnerabilityDetector(DEFAULT_RULES))
+        # Never SIMULATION_RULES: those SQL injection and XSS rules read synthetic pages.
+        rules = DEFAULT_RULES
+        if lab_session.profile.sql_injection is not None:
+            rules = (*rules, LabSqli001Rule(executor.sql_observation))
+        return SecurityPipeline(executor, detector=VulnerabilityDetector(rules))
 
     async def _run_assessment(
         self, assessment_id: int, lab_session: LabAuthorizationSession | None
@@ -480,6 +484,7 @@ def create_default_assessment_runner(
     timeout_seconds: float = 30.0,
     simulation_mode: bool = False,
     lab_target_origin: str | None = None,
+    lab_profile: str = DEFAULT_LAB_PROFILE,
     lab_http_transport: httpx.AsyncBaseTransport | None = None,
 ) -> AssessmentRunner:
     """Factory creating a fully wired AssessmentRunner with standard offline pipeline.
@@ -531,7 +536,9 @@ def create_default_assessment_runner(
     lab_registry = lab_transport = None
     if lab_target_origin is not None:
         origin = LabOrigin.parse(lab_target_origin)
-        lab_registry = LabAuthorizationRegistry(origin, JUICE_SHOP, session_factory)
+        lab_registry = LabAuthorizationRegistry(
+            origin, LAB_PROFILES[lab_profile], session_factory
+        )
         lab_transport = LabHttpTransport(origin, http_transport=lab_http_transport)
 
     return AssessmentRunner(

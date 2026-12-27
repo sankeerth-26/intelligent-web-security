@@ -279,6 +279,42 @@ describe('current mode', () => {
     expect(document.body.textContent).not.toContain(lab.origin)
   })
 
+  it.each([
+    ['the lab is off', null, 'Off'],
+    ['the default profile is active', 'juice-shop-1', 'Off'],
+    ['an unknown profile is active', 'juice-shop-sqli-2', 'Off'],
+    ['the SQL injection profile is active', 'juice-shop-sqli-1', 'On'],
+  ])('describes the SQL injection test correctly when %s', async (_case, profile, state) => {
+    const cells = async (name: string) => {
+      const row = (await screen.findByText(name)).closest('tr') as HTMLElement
+      return within(row).getAllByRole('cell').map((cell) => cell.textContent)
+    }
+    for (const simulation_mode of [true, false]) {
+      const local_lab = profile ? { ...lab, profile } : null
+      api.getSystemInfo.mockResolvedValue({ ...system, simulation_mode, local_lab })
+      const page = open('#/system')
+
+      const [, shownState, detail] = await cells('SQL injection test in the local lab')
+      expect(shownState).toBe(state)
+      if (state === 'On') {
+        expect(detail).toContain('Profile juice-shop-sqli-1 is active. An approved run sends')
+        expect(detail).toContain('XSS is not tested. This setting is not a test result.')
+      } else {
+        expect(detail).toContain('Available only with the local lab and its separate profile juice-shop-sqli-1')
+        expect(detail).not.toContain('sends')
+        expect(detail?.includes('do not test for SQL injection')).toBe(profile !== null)
+      }
+      expect(detail).not.toMatch(/demonstrated|verified|proven/i)
+
+      // The simulated checks have their own row, which does not depend on the lab.
+      const simulated = await cells('SQL injection and XSS checks')
+      expect(simulated[1]).toBe(simulation_mode ? 'Simulated' : 'Off')
+      expect(simulated[2]).toContain('They test no real application.')
+      expect(simulated[2]).not.toMatch(/lab/i)
+      page.unmount()
+    }
+  })
+
   it('makes no claim while the configuration is unknown', async () => {
     api.getSystemInfo.mockRejectedValue(new ApiError('offline'))
     open('#/overview')
@@ -305,6 +341,22 @@ describe('approval dialog', () => {
     const inputs = dialog.querySelectorAll('input, select, textarea')
     expect(inputs).toHaveLength(1)
     expect(inputs[0]).toBe(checkbox())
+  })
+
+  it('shows each test input as plain text before approval', async () => {
+    const requests = [
+      ...lab.requests,
+      "GET /rest/products/search?q=apple' (test input: one quote)",
+      "GET /rest/products/search?q=apple%' AND '1%'='1 (test input: true)",
+      'GET /<img src=x> (test input: markup)',
+    ]
+    api.getSystemInfo.mockResolvedValue({ ...system, local_lab: { ...lab, requests } })
+    const dialog = await openDialog()
+    const list = within(dialog).getByRole('list', { name: 'Fixed requests' })
+    const shown = within(list).getAllByRole('listitem').map((item) => item.textContent)
+    expect(shown).toEqual(requests)
+    expect(dialog.querySelector('img')).toBeNull()
+    expect(api.approveLabAssessment).not.toHaveBeenCalled()
   })
 
   it('opens in development mode, where React runs effects twice', async () => {

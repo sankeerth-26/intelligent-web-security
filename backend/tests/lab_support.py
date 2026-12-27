@@ -7,7 +7,9 @@ recordings of the real application.
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
+import sqlite3
 
 import httpx
 import pytest
@@ -16,6 +18,7 @@ ORIGIN = "http://127.0.0.1:3000"
 PORT = 3000
 CONFIRMATION = "I am authorized to assess this local application"
 VERSION_PATH = "/rest/admin/application-version"
+SEARCH_PATH = "/rest/products/search"
 BODY_SECRET = "PAGE-TEXT-THAT-MUST-NOT-LEAVE-MEMORY"
 PAGE = f"<html><title>OWASP Juice Shop</title><p>{BODY_SECRET}</p></html>".encode()
 
@@ -71,12 +74,60 @@ def page_reply(**headers):
     )
 
 
+def json_reply(value, status=200):
+    return reply(
+        status,
+        body=json.dumps(value).encode(),
+        headers={"content-type": "application/json; charset=utf-8"},
+    )
+
+
+_COLUMNS = ("id", "name", "description", "deletedAt")
+_PRODUCTS = (
+    (1, "Apple Juice", BODY_SECRET, None),
+    (2, "Banana Juice", "Yellow", None),
+    (3, "Pomace", "Pressed apple", None),
+    (4, "Apple Pie", "No longer sold", "2020-01-01"),
+)
+
+
+def product_search(query: str, *, vulnerable: bool) -> httpx.Response:
+    """Answer a search from an in-memory SQLite table.
+
+    The vulnerable query is the one in the published source code of Juice Shop
+    20.5.0. The shape of its error reply is an assumption based on that code.
+    """
+    database = sqlite3.connect(":memory:")
+    try:
+        database.execute("CREATE TABLE Products (id, name, description, deletedAt)")
+        database.executemany("INSERT INTO Products VALUES (?, ?, ?, ?)", _PRODUCTS)
+        if vulnerable:
+            rows = database.execute(
+                f"SELECT * FROM Products WHERE ((name LIKE '%{query}%' OR description "
+                f"LIKE '%{query}%') AND deletedAt IS NULL) ORDER BY name"
+            )
+        else:
+            rows = database.execute(
+                "SELECT * FROM Products WHERE ((name LIKE ? OR description LIKE ?) "
+                "AND deletedAt IS NULL) ORDER BY name",
+                (f"%{query}%",) * 2,
+            )
+        products = [dict(zip(_COLUMNS, row)) for row in rows]
+    except sqlite3.OperationalError as error:
+        message = f"SQLITE_ERROR: {error}"
+        return json_reply({"error": {"message": message, "stack": BODY_SECRET}}, 500)
+    finally:
+        database.close()
+    return json_reply({"status": "success", "data": products})
+
+
 class LabApp:
     """Answers through httpx.MockTransport and records every request."""
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
         self.replies = {VERSION_PATH: version_reply, "/": page_reply}
+        self.search = lambda query: product_search(query, vulnerable=True)
         self.before_reply = lambda request: None
         self.transport = httpx.MockTransport(self._handle)
 
@@ -87,4 +138,6 @@ class LabApp:
     def _handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         self.before_reply(request)
+        if request.url.path == SEARCH_PATH:
+            return self.search(request.url.params["q"])
         return self.replies[request.url.path]()

@@ -19,7 +19,13 @@ from app.lab import (
     LabDestinationPolicy,
     LabOrigin,
 )
-from app.lab_profile import JUICE_SHOP, ProfileRequest
+from app.lab_profile import (
+    JUICE_SHOP,
+    JUICE_SHOP_SQLI,
+    LAB_PROFILES,
+    LabProfile,
+    ProfileRequest,
+)
 from app.models import Assessment, TargetApplication
 from app.reconnaissance.contracts import MAX_LAB_REQUESTS, ReconnaissancePolicyError
 from app.reconnaissance.policy import DestinationSafetyPolicy
@@ -215,10 +221,55 @@ def test_a_profile_path_must_be_plain(path):
 
 
 def test_the_profile_has_only_two_requests_without_input():
-    assert [r.path for r in JUICE_SHOP.requests] == [
+    assert [r.target for r in JUICE_SHOP.requests] == [
         "/rest/admin/application-version",
         "/",
     ]
+
+
+@pytest.mark.parametrize("value", [None, "", "  ", "juice-shop-1"])
+def test_the_default_profile_sends_no_test_input(value):
+    env = {} if value is None else {"LAB_PROFILE": value}
+    assert Settings().lab_profile == Settings.from_env(env).lab_profile == "juice-shop-1"
+    assert LAB_PROFILES["juice-shop-1"] is JUICE_SHOP
+    assert JUICE_SHOP.sql_injection is None
+
+
+def test_test_input_must_be_chosen_by_its_exact_name():
+    settings = Settings.from_env({"LAB_PROFILE": "juice-shop-sqli-1"})
+    assert LAB_PROFILES[settings.lab_profile] is JUICE_SHOP_SQLI
+    # The profile alone does not turn the lab on.
+    assert settings.lab_target_origin is None
+    for value in ("sqli", "JUICE-SHOP-SQLI-1", "juice-shop-sqli-2", "true", "/etc/x"):
+        with pytest.raises(ValueError, match="LAB_PROFILE"):
+            Settings.from_env({"LAB_PROFILE": value})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "", "'", "apple''", "apple'--", "apple';", "apple' OR 1=1", "apple')) UNION SELECT 1--",
+        "apple%' AND '1%'='1'", "apple%' AND '1%'='1--", "apple%' OR '1%'='1", "%' AND '1%'='1",
+        "apple%' AND '10%'='1", "apple%' AND (SELECT 1)='1", "Apple", "apple\n", "apple&x=1",
+        "apple%' AND '\u0661%'='1", "a" * 21,
+    ],
+)  # fmt: skip
+def test_no_other_kind_of_input_fits_a_profile(value):
+    with pytest.raises(ValueError):
+        ProfileRequest("x", "/search", "application/json", search=("q", value))
+
+
+@pytest.mark.parametrize("name", ["", "q=1&x", "q ", "Q", "q\n"])
+def test_a_parameter_name_must_be_plain(name):
+    with pytest.raises(ValueError):
+        ProfileRequest("x", "/search", "application/json", search=(name, "apple"))
+
+
+def test_a_profile_with_test_input_names_its_versions():
+    assert JUICE_SHOP_SQLI.supported_versions == {"20.5.0"}
+    with pytest.raises(ValueError):
+        LabProfile("x", "X", JUICE_SHOP.identity, JUICE_SHOP.page, "m", lambda _body: None,
+                   sql_injection=JUICE_SHOP_SQLI.sql_injection)  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -391,6 +442,14 @@ def test_unlisted_requests_and_other_origins_are_refused(registry, sessions):
         (other, JUICE_SHOP.page),
     ):
         assert code_of(lambda: session.authorize_request(origin, request)) == "scope_denied"
+    assert session.request_count == 0
+
+
+def test_the_default_session_refuses_every_test_request(registry, sessions):
+    _, session = started(registry, sessions)
+    for request in JUICE_SHOP_SQLI.sql_injection.requests:
+        code = code_of(lambda: session.authorize_request(registry.origin, request))
+        assert code == "scope_denied"
     assert session.request_count == 0
 
 

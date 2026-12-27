@@ -34,11 +34,11 @@ Security teams and researchers evaluating web applications need traceable target
 | **Dashboard** | **Implemented** | Overview, Targets, Findings, Reports and System pages. All figures come from `GET /api/assessments`, `GET /api/findings`, `GET /api/targets` and `GET /api/system`. |
 | **Authorization & Scope Contracts** | **Implemented (Internal Only)** | `AssessmentGrantProvider`, `AuthorizationPolicy`, and `DestinationSafetyPolicy` enforce fail-closed origin, port, path-prefix, query, expiry, and private/metadata-IP checks. |
 | **Reconnaissance Transport** | **Simulated by Default** | Executed in-process through `FakeReconnaissanceTransport` and `DefaultAddressResolver`; no scanner for websites or other computers exists. |
-| **Local Lab Assessment** | **Off by Default, Demonstrated Once Against Local Juice Shop** | `LAB_TARGET_ORIGIN` allows two fixed `GET` requests to one deliberately vulnerable application on `127.0.0.1`, after an approval in the dashboard for each run. It sends no SQL injection or XSS input. Every result shows whether it is simulated or from the local lab. A supervised demonstration against OWASP Juice Shop 20.5.0 recorded two confirmed findings; see the [results and limits](docs/LAB_ASSESSMENT.md#supervised-demonstration-27-december-2026). |
+| **Local Lab Assessment** | **Off by Default, Demonstrated Once Against Local Juice Shop** | `LAB_TARGET_ORIGIN` allows two fixed `GET` requests to one deliberately vulnerable application on `127.0.0.1`, after an approval in the dashboard for each run. By default it sends no SQL injection or XSS input. `LAB_PROFILE=juice-shop-sqli-1` adds a fixed, non-destructive SQL injection test of one search field; it is **verified with mock HTTP only** and has not been used with a real Juice Shop. Every result shows whether it is simulated or from the local lab. A supervised demonstration against OWASP Juice Shop 20.5.0 recorded two confirmed findings; see the [results and limits](docs/LAB_ASSESSMENT.md#supervised-demonstration-27-december-2026). |
 | **Live API Assessment Execution** | **Disabled by Default** | `create_default_assessment_runner()` seeds an empty `InMemoryApprovalStore()`, so `POST /api/assessments/{id}/start` runs fail closed with `authorization_denied` unless test/programmatic approvals are supplied. |
 | **Simulation Mode** | **Optional, Off by Default** | `SIMULATION_MODE=true` issues a 60-second in-memory approval for hosts ending in `.test` only. Responses are synthetic, no target is contacted, and all other hosts stay denied (`backend/app/simulation.py`). |
 | **Vulnerability Detection Rules** | **Implemented (Deterministic)** | Five rule-based offline checks in `backend/app/vulnerability_detection.py` (`WEB-TRANSPORT-001`, `WEB-HEADER-001`, `WEB-HEADER-002`, `WEB-HEADER-003`, `WEB-HEADER-004`). |
-| **SQL Injection & XSS Rules** | **Simulated Only** | `WEB-SQLI-001` and `WEB-XSS-001` read hand-written synthetic pages for reserved `.test` hosts, and only in simulation mode (`backend/app/simulated_probes.py`). They send no input, contact no website and execute no script. Eight example hosts cover confirmed, potential, safe and inconclusive results. They do not measure accuracy on real sites; see their [known limits](docs/STAGE7_TESTING_EVALUATION.md#addendum-simulated-sql-injection-and-xss-checks). |
+| **SQL Injection & XSS Rules** | **Simulated; SQL Injection Also in the Optional Lab Profile** | In simulation mode, `WEB-SQLI-001` and `WEB-XSS-001` read hand-written synthetic pages for reserved `.test` hosts (`backend/app/simulated_probes.py`). They send no input, contact no website and execute no script. Eight example hosts cover confirmed, potential, safe and inconclusive results. They do not measure accuracy on real sites; see their [known limits](docs/STAGE7_TESTING_EVALUATION.md#addendum-simulated-sql-injection-and-xss-checks). |
 | **Reporting & Export** | **Implemented** | Findings are classified as confirmed, potential or inconclusive, and only confirmed findings set the overall risk. An assessment completed by hand, without evaluated checks, is reported as risk unknown and never as clean. Failed reports name the cause, such as a denied authorization or an interruption. Credentials and query values in target URLs are left out of reports. Risk aggregation (`ReportingService`), remediation catalog, `GET /api/assessments/{id}/report`, and Markdown/JSON export via `GET /api/assessments/{id}/report/export`. |
 | **CVSS v3.1 Base Scores** | **Implemented as Scenario-Based Estimates** | The calculator and standard vectors follow the FIRST specification. Confirmed cleartext HTTP (4.8) and reflected XSS (6.1) findings show an estimate with its assumptions, not verified impact on a target. SQL injection is not scored, because the evidence does not show privileges or impact. Missing headers, unconfirmed and unknown findings are not scored either. Every missing score has a reason, and CVSS does not change Sentinel severity, confidence or overall risk. See [docs/CVSS.md](docs/CVSS.md). |
 | **AI/ML Vulnerability Analysis** | **Planned / Not Integrated** | No ML framework, LLM client, or trained model exists in the codebase or dependencies. |
@@ -109,6 +109,7 @@ flowchart TD
 │   │   ├── database.py
 │   │   ├── execution_mode.py
 │   │   ├── lab.py
+│   │   ├── lab_probes.py
 │   │   ├── lab_profile.py
 │   │   ├── main.py
 │   │   ├── models.py
@@ -163,6 +164,7 @@ flowchart TD
 │       ├── test_execution.py
 │       ├── test_lab_assessment.py
 │       ├── test_lab_authorization.py
+│       ├── test_lab_sqli.py
 │       ├── test_lab_transport.py
 │       ├── test_migration_execution_mode.py
 │       ├── test_reconnaissance.py
@@ -326,6 +328,7 @@ npm run build
 | `ENVIRONMENT` | `development` | `production` | Backend runtime | Informational environment identifier in `Settings`. |
 | `SIMULATION_MODE` | `false` | Not set (off) | Backend runtime | Enables simulated assessments for `.test` hosts. An unrecognized value stops startup. |
 | `LAB_TARGET_ORIGIN` | Not set (off) | Not supported | Backend runtime | Address of the local lab application, only as `http://127.0.0.1:<port>`. Any other value stops startup. Set it only for a supervised local run; see [docs/LAB_ASSESSMENT.md](docs/LAB_ASSESSMENT.md). |
+| `LAB_PROFILE` | `juice-shop-1` | Not supported | Backend runtime | Fixed request list of the local lab. `juice-shop-sqli-1` adds the SQL injection test; see [docs/LAB_ASSESSMENT.md](docs/LAB_ASSESSMENT.md#sql-injection-profile). Any other value stops startup. |
 | `VITE_API_BASE_URL` | `http://localhost:8000` | `/api` | Frontend build time | Embedded statically by Vite during build. In Compose, browser `/api/api/...` requests match Nginx `location /api/` with `proxy_pass http://backend:8000/;` so FastAPI receives `/api/...`. |
 
 See [backend/.env.example](backend/.env.example) and [frontend/.env.example](frontend/.env.example) for non-secret templates. Do not commit `.env`, `.env.local`, tokens, or database files.
@@ -395,7 +398,7 @@ Implemented in [backend/app/main.py](backend/app/main.py):
 > [!CAUTION]
 > **Strict Security & Operational Boundaries:**
 > 1. **Simulated Transport by Default (`FakeReconnaissanceTransport`):** Reconnaissance runs through the offline, deterministic `FakeReconnaissanceTransport` unless the local lab is configured. The lab transport can reach one address on `127.0.0.1` only.
-> 2. **No Verified Live Network Scanning:** Outbound scanning of websites, DNS resolution, and TLS verification are not implemented. The local lab transport has been used against one application only, OWASP Juice Shop 20.5.0 on `127.0.0.1`, in four supervised runs of which one completed. SQL injection and XSS were not tested there. This does not show production readiness or accuracy on other websites.
+> 2. **No Verified Live Network Scanning:** Outbound scanning of websites, DNS resolution, and TLS verification are not implemented. The local lab transport has been used against one application only, OWASP Juice Shop 20.5.0 on `127.0.0.1`, in four supervised runs of which one completed. SQL injection and XSS were not tested there; the SQL injection lab profile has been verified with mock HTTP only. This does not show production readiness or accuracy on other websites.
 > 3. **No Live-Scan Claims:** Simulated reconnaissance outcomes must not be represented as real-world target vulnerability scanning.
 > 4. **Incomplete Authentication & RBAC:** The application has no operator login, session tokens, API keys, or Role-Based Access Control on `/api/*` endpoints.
 > 5. **Empty Default Approval Store:** `create_default_assessment_runner()` creates an empty `InMemoryApprovalStore()`, so actual assessment execution fails closed (`authorization_denied`) through the default API without programmatic/test approvals. Optional simulation mode approves `.test` hosts only and always uses the fake transport.
