@@ -298,11 +298,21 @@ def test_valid_grant_calls_only_injected_fakes_and_never_dns_or_sockets(
     assert transport.calls == 1
 
 
-def test_public_api_has_no_approval_route_or_grant_request_schema() -> None:
+def test_public_api_has_only_the_local_lab_approval_and_no_grant_schema() -> None:
     paths = app.openapi()["paths"]
-    assert not any("approval" in path or "reconnaissance" in path for path in paths)
+    assert [p for p in paths if "approval" in p or "reconnaissance" in p] == [
+        "/api/assessments/{assessment_id}/lab-approval"
+    ]
     schemas = app.openapi()["components"]["schemas"]
-    assert not any("Grant" in name or "Approval" in name for name in schemas)
+    assert not any("Grant" in name for name in schemas)
+    assert {name for name in schemas if "Approval" in name} == {
+        "LabApprovalCreate",
+        "LabApprovalRead",
+    }
+    # The caller repeats the configured address and confirms it, and nothing else:
+    # no scope, path, lifetime, limit or approval ID can be sent.
+    assert set(schemas["LabApprovalCreate"]["properties"]) == {"origin", "confirmation"}
+    assert schemas["LabApprovalCreate"]["additionalProperties"] is False
     assert not hasattr(ReconnaissanceRequest, "authorization")
 
 

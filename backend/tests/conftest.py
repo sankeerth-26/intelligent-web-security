@@ -11,3 +11,4 @@ from pathlib import Path
 _DATABASE = Path(tempfile.mkdtemp(prefix="sentinel-tests-")) / "default.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{_DATABASE.as_posix()}"
 os.environ.pop("SIMULATION_MODE", None)
+os.environ.pop("LAB_TARGET_ORIGIN", None)

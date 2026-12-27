@@ -358,7 +358,7 @@ describe('target and assessment workspace', () => {
         inconclusive_findings: 0,
       },
       execution_mode: 'simulated',
-      simulation_notice: 'SIMULATED ASSESSMENT: the target was never contacted.',
+      mode_notice: 'SIMULATED ASSESSMENT: the target was never contacted.',
       findings: [
         {
           id: 1,

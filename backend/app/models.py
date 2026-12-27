@@ -45,6 +45,10 @@ class Assessment(Base):
             "status IN ('pending', 'running', 'completed', 'failed')",
             name="ck_assessments_status",
         ),
+        CheckConstraint(
+            "execution_mode IN ('simulated', 'local_lab')",
+            name="ck_assessments_execution_mode",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -61,6 +65,15 @@ class Assessment(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     outcome: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Chosen by the server when the assessment is created, and never changed.
+    execution_mode: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="simulated",
+        server_default=text("'simulated'"),
+    )
+    lab_profile: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    target_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     target_application: Mapped[TargetApplication] = relationship(
         back_populates="assessments"
@@ -102,3 +115,7 @@ class VulnerabilityFindingRecord(Base):
     )
 
     assessment: Mapped[Assessment] = relationship(back_populates="findings")
+
+    @property
+    def execution_mode(self) -> str:
+        return self.assessment.execution_mode

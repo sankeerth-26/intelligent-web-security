@@ -3,9 +3,9 @@ import { downloadAssessmentReportExport, type AssessmentReport, type ExportForma
 import {
   BarList,
   ClassificationBadge,
+  ModeBadge,
   RiskPill,
   SeverityBadge,
-  SimulatedBadge,
   severityBars,
 } from './components'
 import {
@@ -14,6 +14,8 @@ import {
   errorMessage,
   failureMessage,
   formatTimestamp,
+  modeLabels,
+  modeOf,
   notEvaluatedMessage,
   statusLabels,
 } from './format'
@@ -33,6 +35,7 @@ export function ReportView({
   const [exporting, setExporting] = useState<ExportFormat | null>(null)
   const [exportError, setExportError] = useState('')
   const { summary } = report
+  const mode = modeOf(report)
 
   async function handleExport(format: ExportFormat) {
     setExporting(format)
@@ -67,7 +70,7 @@ export function ReportView({
         <div className="report-title-group">
           <h4>Security Assessment Report</h4>
           <RiskPill risk={summary.overall_risk} />
-          <SimulatedBadge />
+          <ModeBadge item={report} />
         </div>
         <div className="report-actions">
           {(['markdown', 'json'] as const).map((format) => (
@@ -94,8 +97,10 @@ export function ReportView({
         </p>
       )}
 
-      <p className="notice notice--simulated" role="note">
-        {report.simulation_notice}
+      <p className={`notice notice--${mode}`} role="note">
+        {mode === 'unknown'
+          ? 'It is not known how these results were produced. Do not rely on them.'
+          : report.mode_notice}
       </p>
 
       <dl className="report-facts">
@@ -111,6 +116,22 @@ export function ReportView({
           <dt>Assessment status</dt>
           <dd>{statusLabels[report.status]}</dd>
         </div>
+        <div>
+          <dt>Mode</dt>
+          <dd>{modeLabels[mode]}</dd>
+        </div>
+        {report.target_version && (
+          <div>
+            <dt>Application version</dt>
+            <dd>{report.target_version}</dd>
+          </div>
+        )}
+        {report.lab_profile && (
+          <div>
+            <dt>Lab profile</dt>
+            <dd>{report.lab_profile}</dd>
+          </div>
+        )}
         <div>
           <dt>Generated</dt>
           <dd>{formatTimestamp(report.generated_at)}</dd>
@@ -129,6 +150,17 @@ export function ReportView({
       )}
 
       <p className="report-desc">{summary.risk_description}</p>
+
+      {report.not_evaluated?.length > 0 && (
+        <div className="notice notice--warning notice--list" role="note">
+          <strong>Not evaluated. This does not mean that the application is safe:</strong>
+          <ul>
+            {report.not_evaluated.map((check) => (
+              <li key={check}>{check}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Zero counts would look like a clean result if no check was evaluated. */}
       {(checksWereEvaluated(report) || report.findings.length > 0) && (

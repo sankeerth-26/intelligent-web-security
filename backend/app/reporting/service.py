@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Assessment, TargetApplication, VulnerabilityFindingRecord, utc_now
+from app.execution_mode import checks_not_evaluated
 from app.url_privacy import mask_path, redact_url
 from .contracts import (
     HUMAN_VERIFICATION_ADVISORY,
@@ -275,6 +276,16 @@ class ReportingService:
             assessment.status, assessment.outcome, report_findings
         )
 
+        rules_ran = checks_were_evaluated(assessment.status, assessment.outcome)
+        not_evaluated = checks_not_evaluated(
+            assessment.execution_mode, rules_ran=rules_ran
+        )
+        if not_evaluated and rules_ran:
+            # Checks that did not run must never look like a clean result.
+            if overall_risk == OverallRiskLevel.NONE:
+                overall_risk = OverallRiskLevel.UNKNOWN
+            risk_description += f" Not evaluated: {'; '.join(not_evaluated)}."
+
         def count(classification: FindingClassification) -> int:
             return sum(f.classification == classification for f in report_findings)
 
@@ -307,4 +318,7 @@ class ReportingService:
             findings=tuple(report_findings),
             recommendations=tuple(sorted_recommendations),
             advisory_notice=HUMAN_VERIFICATION_ADVISORY,
+            execution_mode=assessment.execution_mode,
+            lab_profile=assessment.lab_profile,
+            target_version=assessment.target_version,
         )

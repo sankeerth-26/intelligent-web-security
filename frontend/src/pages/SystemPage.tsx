@@ -20,28 +20,35 @@ function capabilities(system: SystemInfo): Capability[] {
       detail: 'Fixed rules, with Markdown and JSON export. No AI model is used.',
     },
     {
-      name: 'Website responses',
+      name: 'Simulated responses',
       state: 'Simulated',
-      detail: `Supplied by ${system.transport}. No target is contacted.`,
+      detail: `Supplied by ${system.transport}. Simulated assessments contact no target.`,
+    },
+    {
+      name: 'Local lab assessments',
+      state: system.local_lab ? 'On' : 'Off',
+      detail: system.local_lab
+        ? `Each approved run can contact ${system.local_lab.application} at ${system.local_lab.origin} and nothing else.`
+        : 'No application is contacted.',
     },
     {
       name: 'SQL injection and XSS checks',
       state: system.simulation_mode ? 'Simulated' : 'Off',
       detail: system.simulation_mode
-        ? 'Read synthetic pages for the examples below. No input is sent to any website.'
-        : 'These checks run only in simulation mode.',
+        ? 'Read synthetic pages for the examples below. Local lab assessments do not include them.'
+        : 'These checks run only in simulation mode. Local lab assessments do not include them.',
     },
     {
       name: 'Simulation mode',
       state: system.simulation_mode ? 'On' : 'Off',
       detail: system.simulation_mode
-        ? 'Hosts ending in .test get a 60-second approval. All other hosts are denied.'
-        : 'New assessments are denied because no approval exists for them.',
+        ? 'Hosts ending in .test get a 60-second approval. All other simulated assessments are denied.'
+        : 'New simulated assessments are denied because no approval exists for them.',
     },
     {
       name: 'Live website scanning',
       state: system.live_scanning_available ? 'Available' : 'Not available',
-      detail: 'This system has no live network transport.',
+      detail: 'Websites and other computers cannot be assessed.',
     },
     {
       name: 'User accounts and roles',
@@ -124,6 +131,10 @@ export function SystemPage({
                   <dt>Simulation mode</dt>
                   <dd>{system.simulation_mode ? 'On' : 'Off'}</dd>
                 </div>
+                <div>
+                  <dt>Local lab address</dt>
+                  <dd>{system.local_lab?.origin ?? 'Not set'}</dd>
+                </div>
               </dl>
               <p className="field-hint">
                 To change simulation mode, set <code>SIMULATION_MODE</code> and restart the backend.
@@ -144,6 +155,24 @@ export function SystemPage({
               </ul>
             </section>
           </div>
+
+          {system.local_lab && (
+            <section className="panel" aria-labelledby="lab-heading">
+              <h2 id="lab-heading">Local lab limits</h2>
+              <p className="field-hint">
+                Each run needs its own approval, which works once within{' '}
+                {Math.round(system.local_lab.approval_seconds / 60)} minutes. A run can send at most{' '}
+                {system.local_lab.max_requests} requests, chosen from this fixed list:
+              </p>
+              <ul className="rule-list">
+                {system.local_lab.requests.map((request) => (
+                  <li key={request}>
+                    <code>{request}</code>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {system.simulation_targets.length > 0 && (
             <section className="panel" aria-labelledby="examples-heading">

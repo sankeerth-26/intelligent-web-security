@@ -36,6 +36,22 @@ _FAILURE_LABELS: dict[str | None, tuple[str, str]] = {
         "Assessment Interrupted",
         "The backend stopped before this assessment finished",
     ),
+    "authorization_expired": (
+        "Authorization Expired",
+        "The approval ended during the run, so the remaining requests were not sent",
+    ),
+    "cancelled": (
+        "Assessment Cancelled",
+        "The run was stopped, so the remaining requests were not sent",
+    ),
+    "lab_unreachable": (
+        "Lab Application Unreachable",
+        "The local application did not answer correctly or in time",
+    ),
+    "target_not_recognized": (
+        "Lab Application Not Recognized",
+        "The configured address did not answer like the expected application",
+    ),
 }
 _GENERAL_FAILURE = ("Assessment Failed", "This assessment terminated with an error")
 
@@ -158,7 +174,7 @@ class ReportExporter:
         # Document Header
         lines.append("# Security Assessment Report")
         lines.append("")
-        lines.append(f"> **{_escape_md_inline(report.simulation_notice)}**")
+        lines.append(f"> **{_escape_md_inline(report.mode_notice)}**")
         lines.append("")
         lines.append(f"> **SAFETY ADVISORY NOTICE**")
         lines.append(f"> {_escape_md_block_text(report.advisory_notice)}")
@@ -184,6 +200,12 @@ class ReportExporter:
         lines.append(f"| **Target Name** | {_escape_md_table_cell(report.target_name, as_code=True)} |")
         lines.append(f"| **Target URL** | {_escape_md_table_cell(report.target_base_url, as_code=True)} |")
         lines.append(f"| **Execution Mode** | {_escape_md_table_cell(report.execution_mode, as_code=True)} |")
+        if report.lab_profile:
+            lines.append(f"| **Lab Profile** | {_escape_md_table_cell(report.lab_profile, as_code=True)} |")
+        if report.target_version:
+            lines.append(f"| **Application Version** | {_escape_md_table_cell(report.target_version, as_code=True)} |")
+        for check in report.not_evaluated:
+            lines.append(f"| **Not Evaluated** | {_escape_md_table_cell(check)} |")
         lines.append(f"| **Execution Status** | {_escape_md_table_cell(report.status, as_code=True)} |")
         lines.append(f"| **Outcome** | {_escape_md_table_cell(report.outcome or 'none', as_code=True)} |")
         if report.error_code:

@@ -18,6 +18,7 @@ from app.execution.contracts import (
     StageDefinition,
     TrustedAuthorizationContext,
 )
+from app.execution_mode import ExecutionMode
 from app.execution.runner import DEFAULT_MAX_TIMEOUT_SECONDS, ExecutionRunner
 from app.simulated_probes import ProbeEvidence, analyse_fixture
 
@@ -50,6 +51,8 @@ _MIME_TYPE = re.compile(r"^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$")
 
 
 class _Stage2AReconExecutor:
+    target_version: str | None = None
+
     def __init__(
         self,
         request: ReconnaissanceRequest,
@@ -86,7 +89,7 @@ class _Stage2AReconExecutor:
                 max_response_bytes=self._limits.max_response_bytes,
             )
             output = _response_to_output(
-                response, self._limits, self._budget.request_count
+                response, self._limits, self.request_count
             )
             self.header_evidence = {
                 name: value
@@ -167,6 +170,8 @@ def _result_from_execution(
     request_count: int,
     header_evidence: dict[str, str] | None = None,
     probe_evidence: ProbeEvidence | None = None,
+    execution_mode: ExecutionMode = ExecutionMode.SIMULATED,
+    target_version: str | None = None,
 ) -> ReconnaissanceResult:
     data = execution.data
     status_code = data.get("status_code")
@@ -203,12 +208,15 @@ def _result_from_execution(
         probe_evidence=(
             probe_evidence if execution.status == ExecutionStatus.COMPLETED else None
         ),
+        execution_mode=execution_mode,
+        target_version=target_version,
     )
 
 
 def _policy_failure_result(
     request: ReconnaissanceRequest,
     code: ReconErrorCode,
+    execution_mode: ExecutionMode = ExecutionMode.SIMULATED,
 ) -> ReconnaissanceResult:
     now = datetime.now(timezone.utc)
     return ReconnaissanceResult(
@@ -230,16 +238,18 @@ def _policy_failure_result(
         started_at=now,
         finished_at=now,
         duration_ms=0,
+        execution_mode=execution_mode,
     )
 
 
 class ReconnaissanceExecutor:
     """Run metadata collection through Stage 2A using only an injected transport.
 
-    No HTTP transport is implemented or registered. The executor has no API
-    integration. A future network transport must enforce and pin the actual
-    destination address at connection time before it can be introduced.
+    The default wiring uses the fake transport. The local lab uses a subclass
+    with its own transport and destination policy; see ``lab_executor``.
     """
+
+    execution_mode = ExecutionMode.SIMULATED
 
     def __init__(
         self,
@@ -255,6 +265,14 @@ class ReconnaissanceExecutor:
         self._resolver = resolver
         self._authorization_policy = authorization_policy or AuthorizationPolicy()
         self._destination_policy = destination_policy or DestinationSafetyPolicy()
+
+    def _create_adapter(self, request: ReconnaissanceRequest) -> _Stage2AReconExecutor:
+        return _Stage2AReconExecutor(request, self._transport, request.limits)
+
+    def _failure(
+        self, request: ReconnaissanceRequest, code: ReconErrorCode
+    ) -> ReconnaissanceResult:
+        return _policy_failure_result(request, code, self.execution_mode)
 
     async def run(self, request: ReconnaissanceRequest) -> ReconnaissanceResult:
         try:
@@ -275,9 +293,9 @@ class ReconnaissanceExecutor:
                 now=grant.derived_at,
             )
         except ReconnaissancePolicyError as exc:
-            return _policy_failure_result(request, exc.code)
+            return self._failure(request, exc.code)
         except AuthorizationGrantDenied as exc:
-            return _policy_failure_result(
+            return self._failure(
                 request,
                 ReconErrorCode.SCOPE_DENIED
                 if exc.scope_denied
@@ -288,11 +306,11 @@ class ReconnaissanceExecutor:
             resolved_addresses = await self._resolver.resolve(grant.target)
             self._destination_policy.validate(grant.target, resolved_addresses)
         except ReconnaissancePolicyError as exc:
-            return _policy_failure_result(request, exc.code)
+            return self._failure(request, exc.code)
         except Exception:
-            return _policy_failure_result(request, ReconErrorCode.TRANSPORT_ERROR)
+            return self._failure(request, ReconErrorCode.TRANSPORT_ERROR)
 
-        adapter = _Stage2AReconExecutor(request, self._transport, request.limits)
+        adapter = self._create_adapter(request)
         stage = StageDefinition(
             name=request.stage_name,
             version=request.stage_version,
@@ -320,7 +338,7 @@ class ReconnaissanceExecutor:
             )
         except Exception:
             # Unexpected orchestration exceptions return only a stable error code.
-            return _policy_failure_result(request, ReconErrorCode.INTERNAL_ERROR)
+            return self._failure(request, ReconErrorCode.INTERNAL_ERROR)
         return _result_from_execution(
             request,
             execution,
@@ -328,4 +346,6 @@ class ReconnaissanceExecutor:
             request_count=adapter.request_count,
             header_evidence=adapter.header_evidence,
             probe_evidence=adapter.probe_evidence,
+            execution_mode=self.execution_mode,
+            target_version=adapter.target_version,
         )

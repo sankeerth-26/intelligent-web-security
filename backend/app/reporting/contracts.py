@@ -7,7 +7,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Mapping
 
-from app.simulation import EXECUTION_MODE, SIMULATION_NOTICE
+from app.execution_mode import ExecutionMode, checks_not_evaluated, notice_for
 
 
 class SeverityLevel(StrEnum):
@@ -158,5 +158,20 @@ class AssessmentReport:
     findings: tuple[ReportFinding, ...]
     recommendations: tuple[RemediationGuidance, ...]
     advisory_notice: str = HUMAN_VERIFICATION_ADVISORY
-    execution_mode: str = EXECUTION_MODE
-    simulation_notice: str = SIMULATION_NOTICE
+    execution_mode: str = ExecutionMode.SIMULATED.value
+    lab_profile: str | None = None
+    target_version: str | None = None
+    # Derived, so a report cannot carry the notice of another mode.
+    mode_notice: str = field(init=False)
+    not_evaluated: tuple[str, ...] = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mode_notice", notice_for(self.execution_mode))
+        object.__setattr__(
+            self,
+            "not_evaluated",
+            checks_not_evaluated(
+                self.execution_mode,
+                rules_ran=checks_were_evaluated(self.status, self.outcome),
+            ),
+        )

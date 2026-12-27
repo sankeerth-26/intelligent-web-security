@@ -27,16 +27,6 @@ from app.simulated_probes import (
     SqlInjectionFixture,
 )
 
-# Every assessment uses the synthetic transport, because no other transport
-# exists. If a live transport is ever added, the mode must be stored per
-# assessment instead of being reported from this constant.
-EXECUTION_MODE = "simulated"
-SIMULATION_NOTICE = (
-    "SIMULATED ASSESSMENT: results were produced from synthetic response data. "
-    "The target was never contacted, so these results do not describe the "
-    "security of any real website."
-)
-
 RESERVED_SUFFIX = ".test"
 APPROVAL_LIFETIME = timedelta(seconds=60)
 

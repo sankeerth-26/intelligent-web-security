@@ -1,8 +1,7 @@
 """Offline reconnaissance contracts and fake-transport execution foundation.
 
-This package performs no network activity. A real transport is intentionally
-not provided; connection-time destination enforcement is required before one
-can be added.
+Nothing exported here performs network activity. ``lab_transport`` is the only
+module that can, for one configured loopback address, and it is not exported.
 """
 
 from .contracts import (

@@ -7,7 +7,7 @@ The **Intelligent Web Security** application is designed for **local, single-ope
 ### Context Boundaries
 - **Environment:** Local workstations, isolated evaluation sandboxes, or private demonstration environments.
 - **Audience:** Single security researcher, assessor, or developer evaluating automated reconnaissance and vulnerability detection capabilities.
-- **Network Boundaries:** Strictly offline reconnaissance. Network requests are served by deterministic in-process simulation (`FakeReconnaissanceTransport`). No outbound network traffic or external scanning is performed.
+- **Network Boundaries:** Offline reconnaissance by default. The optional [local lab](LAB_ASSESSMENT.md) can reach one application on `127.0.0.1` and is off unless configured. Otherwise, network requests are served by deterministic in-process simulation (`FakeReconnaissanceTransport`). No outbound network traffic or external scanning is performed.
 - **Security Boundaries:** The system currently does **not** include external multi-tenant user authentication, session tokens, or Role-Based Access Control (RBAC). It must **not** be exposed directly to the public internet or untrusted multi-tenant networks without an authenticating reverse proxy (e.g., Cloudflare Tunnel, Tailscale, or NGINX with HTTP Basic Auth/OIDC).
 
 ---
@@ -22,6 +22,7 @@ Application configuration is loaded from environment variables and encapsulated 
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated list of allowed browser origins for CORS. | Fail-closed validation. Strict RFC 1123 hostname label checking, numeric port range validation (1–65535), IPv4/IPv6 parsing. At most one trailing slash accepted; multiple trailing slashes, wildcards (`*`), paths (`/api`), credentials, queries, fragments, and non-http(s) schemes are rejected. |
 | `ENVIRONMENT` | `development` | Deployment environment identifier (`development`, `test`, `staging`). | Informational string flag. |
 | `SIMULATION_MODE` | `false` | Runs simulated assessments for hosts ending in `.test`. Responses are synthetic and no target is contacted. | `true` or `false` (also `1`/`0`, `yes`/`no`, `on`/`off`). Any other value stops startup. |
+| `LAB_TARGET_ORIGIN` | Not set (off) | Address of the one local lab application. See [LAB_ASSESSMENT.md](LAB_ASSESSMENT.md). | Exactly `http://127.0.0.1:<port>`. Names, other addresses, HTTPS, paths and queries stop startup. |
 | `VITE_API_BASE_URL` | `http://localhost:8000` | Frontend API base URL. | **Build-time configuration**. Statically bundled by Vite into frontend assets. Changing this requires running `npm run build` or restarting the Vite dev server. |
 
 ---
@@ -124,7 +125,7 @@ The application provides two distinct health probes designed for container orche
   ```
   Internal database file paths, table schemas, and SQL dialect details are never exposed to clients.
 - **CORS Restriction:** `CORSMiddleware` enforces the parsed origin list with `allow_credentials=False`. Wildcard origins (`*`) are disallowed by configuration validation.
-- **No In-Band Network Scanning:** The assessment runner utilizes `FakeReconnaissanceTransport`, guaranteeing that no arbitrary IP scanning or unauthorized outbound connections can be triggered through the API.
+- **No In-Band Network Scanning:** The assessment runner uses `FakeReconnaissanceTransport` by default. The optional local lab contacts only its configured `127.0.0.1` address with a fixed list of requests. In both cases, no arbitrary IP scanning or unauthorized outbound connections can be triggered through the API.
 
 ---
 

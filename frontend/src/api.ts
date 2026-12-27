@@ -18,7 +18,10 @@ export type Assessment = {
   completed_at: string | null
   outcome: string | null
   error_code: string | null
+  /** Stored by the server. The dashboard shows it and never sends it. */
   execution_mode: string
+  lab_profile?: string | null
+  target_version?: string | null
 }
 
 export type TargetInput = {
@@ -28,11 +31,53 @@ export type TargetInput = {
 
 export class ApiError extends Error {
   readonly status: number | null
+  /** Why a local lab approval or start was refused, if the backend said so. */
+  readonly code: string | null
 
-  constructor(message: string, status: number | null = null) {
+  constructor(message: string, status: number | null = null, code: string | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
+  }
+}
+
+const labRefusals = new Map([
+  ['lab_not_configured', 'Local lab mode is off in the backend, so this assessment cannot run.'],
+  [
+    'approval_not_local',
+    'The backend refused the approval because it did not come from the dashboard on this computer.',
+  ],
+  [
+    'lab_address_mismatch',
+    'The target does not match the lab address configured in the backend. Nothing was approved.',
+  ],
+  [
+    'assessment_not_approvable',
+    'This assessment can no longer be approved. It was already started, or the lab profile has changed.',
+  ],
+  [
+    'approval_missing',
+    'No approval was found, for example because the backend was restarted. Approve the assessment again.',
+  ],
+  ['approval_expired', 'The approval expired before the start. Approve the assessment again.'],
+  [
+    'approval_already_used',
+    'This assessment was already started, so its approval is used. Each approval works once.',
+  ],
+  [
+    'lab_busy',
+    'Another local lab assessment is running. Wait until it finishes, then start this one.',
+  ],
+])
+
+/** Reads a known refusal code. Any other text from the backend is not shown. */
+async function refusalCode(response: Response): Promise<string | null> {
+  try {
+    const { detail } = (await response.json()) as { detail: { code?: unknown } }
+    return typeof detail.code === 'string' && labRefusals.has(detail.code) ? detail.code : null
+  } catch {
+    return null
   }
 }
 
@@ -63,6 +108,11 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
+    if (response.status === 403 || response.status === 409) {
+      const code = await refusalCode(response)
+      const refusal = code && labRefusals.get(code)
+      if (refusal) throw new ApiError(refusal, response.status, code)
+    }
     const message =
       response.status === 404
         ? 'The requested item could not be found.'
@@ -109,6 +159,37 @@ export function startAssessment(assessmentId: number): Promise<Assessment> {
   return requestJson(`/api/assessments/${assessmentId}/start`, { method: 'POST' })
 }
 
+/** What the backend allows in a lab run. Everything here is fixed on the server. */
+export type LocalLab = {
+  origin: string
+  application: string
+  profile: string
+  requests: string[]
+  max_requests: number
+  approval_seconds: number
+  confirmation: string
+}
+
+export type LabApproval = {
+  assessment_id: number
+  origin: string
+  application: string
+  max_requests: number
+  expires_at: string
+}
+
+/**
+ * Approves one assessment. The two values only repeat what the backend offered and
+ * the operator saw; the backend refuses anything that differs from its own setting.
+ */
+export function approveLabAssessment(assessmentId: number, lab: LocalLab): Promise<LabApproval> {
+  return requestJson(`/api/assessments/${assessmentId}/lab-approval`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ origin: lab.origin, confirmation: lab.confirmation }),
+  })
+}
+
 export function getAllAssessments(): Promise<Assessment[]> {
   return requestJson('/api/assessments')
 }
@@ -151,6 +232,8 @@ export type SystemInfo = {
   transport: string
   rules: { rule_id: string; title: string; category: string; severity: SeverityLevel }[]
   simulation_targets: { url: string; description: string }[]
+  /** Null while local lab mode is off. */
+  local_lab: LocalLab | null
 }
 
 export function getSystemInfo(): Promise<SystemInfo> {
@@ -217,7 +300,10 @@ export type AssessmentReport = {
   recommendations: RemediationGuidance[]
   advisory_notice: string
   execution_mode: string
-  simulation_notice: string
+  mode_notice: string
+  lab_profile: string | null
+  target_version: string | null
+  not_evaluated: string[]
 }
 
 export async function getAssessmentReport(assessmentId: number): Promise<AssessmentReport> {

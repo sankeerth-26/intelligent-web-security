@@ -4,11 +4,19 @@ import {
   ClassificationBadge,
   EmptyState,
   ErrorNotice,
+  ModeBadge,
+  ModeFilter,
   PageHeader,
   SeverityBadge,
-  SimulatedBadge,
 } from '../components'
-import { categoryLabel, classificationLabels, formatTimestamp, severityOrder } from '../format'
+import {
+  categoryLabel,
+  classificationLabels,
+  formatTimestamp,
+  modeOf,
+  severityOrder,
+  type Mode,
+} from '../format'
 import { useLoad } from '../hooks'
 
 export function FindingsPage() {
@@ -17,12 +25,14 @@ export function FindingsPage() {
   const [classification, setClassification] = useState('')
   const [severity, setSeverity] = useState('')
   const [targetId, setTargetId] = useState('')
+  const [mode, setMode] = useState<Mode | ''>('')
 
   const findings = data ?? []
   const targets = [...new Map(findings.map((item) => [item.target_id, item.target_name]))]
   const categories = [...new Set(findings.map((item) => item.category))].sort()
   const visible = findings.filter(
     (item) =>
+      (!mode || modeOf(item) === mode) &&
       (!category || item.category === category) &&
       (!classification || item.classification === classification) &&
       // An inconclusive check has no severity, so a severity filter excludes it.
@@ -36,7 +46,6 @@ export function FindingsPage() {
         title="Findings"
         description="Every recorded check result that was not a clean pass, across all assessments."
       >
-        <SimulatedBadge />
         <button className="button button--quiet" onClick={() => void reload()} disabled={loading}>
           Refresh
         </button>
@@ -56,7 +65,7 @@ export function FindingsPage() {
           <dl className="definitions">
             <div>
               <dt>Confirmed</dt>
-              <dd>The synthetic evidence shows the weakness.</dd>
+              <dd>The evidence shows the weakness, in simulated data or in the local lab.</dd>
             </div>
             <div>
               <dt>Potential</dt>
@@ -69,6 +78,7 @@ export function FindingsPage() {
           </dl>
 
           <div className="filters">
+            <ModeFilter value={mode} onChange={setMode} items={findings} />
             <label>
               Category
               <select value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -127,6 +137,7 @@ export function FindingsPage() {
                   <thead>
                     <tr>
                       <th scope="col">Finding</th>
+                      <th scope="col">Mode</th>
                       <th scope="col">Category</th>
                       <th scope="col">Classification</th>
                       <th scope="col">Severity</th>
@@ -149,6 +160,9 @@ export function FindingsPage() {
                               <strong>Action:</strong> {item.remediation_title}
                             </p>
                           )}
+                        </td>
+                        <td>
+                          <ModeBadge item={item} />
                         </td>
                         <td>{categoryLabel(item.category)}</td>
                         <td>

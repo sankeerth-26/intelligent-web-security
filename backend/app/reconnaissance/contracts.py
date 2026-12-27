@@ -14,11 +14,14 @@ from uuid import UUID
 from app.authorization.contracts import DerivedAssessmentGrant
 from app.execution.contracts import ExecutionStatus
 from app.execution.target import NormalizedTarget
+from app.execution_mode import ExecutionMode
 from app.simulated_probes import ProbeEvidence
 
 
 SCHEMA_VERSION = "1"
 MAX_REQUESTS = 1
+# Local lab runs only. Every other assessment keeps the limit of one request.
+MAX_LAB_REQUESTS = 10
 MAX_REDIRECTS = 0
 MAX_DISCOVERED_URLS = 0
 MAX_CRAWL_DEPTH = 0
@@ -66,6 +69,11 @@ class ReconErrorCode(StrEnum):
     TRANSPORT_ERROR = "transport_error"
     TIMED_OUT = "timed_out"
     INTERNAL_ERROR = "internal_error"
+    # Local lab runs only.
+    LAB_UNREACHABLE = "lab_unreachable"
+    TARGET_NOT_RECOGNIZED = "target_not_recognized"
+    AUTHORIZATION_EXPIRED = "authorization_expired"
+    CANCELLED = "cancelled"
 
 
 class ReconnaissanceWarningCode(StrEnum):
@@ -249,8 +257,18 @@ class ReconnaissanceResult:
     probe_evidence: ProbeEvidence | None = field(
         default=None, repr=False, compare=False
     )
+    execution_mode: ExecutionMode = ExecutionMode.SIMULATED
+    target_version: str | None = None
 
     def __post_init__(self) -> None:
+        is_lab = ExecutionMode(self.execution_mode) == ExecutionMode.LOCAL_LAB
+        max_requests = MAX_LAB_REQUESTS if is_lab else MAX_REQUESTS
+        if self.target_version is not None and not (
+            is_lab and _SAFE_TOKEN.fullmatch(self.target_version)
+        ):
+            raise ValueError("Reconnaissance target version is invalid.")
+        if is_lab and self.probe_evidence is not None:
+            raise ValueError("Synthetic evidence is not allowed in a lab result.")
         if self.header_evidence is not None:
             evidence = dict(self.header_evidence)
             if any(
@@ -269,7 +287,7 @@ class ReconnaissanceResult:
             raise ValueError("Unsupported reconnaissance result schema version.")
         if self.target_scheme not in {"http", "https"} or not self.target_hostname:
             raise ValueError("Reconnaissance result target origin is invalid.")
-        if not 1 <= self.target_port <= 65535 or not 0 <= self.request_count <= MAX_REQUESTS:
+        if not 1 <= self.target_port <= 65535 or not 0 <= self.request_count <= max_requests:
             raise ValueError("Reconnaissance result request metadata is invalid.")
         if self.status_code is not None and not 100 <= self.status_code <= 599:
             raise ValueError("Reconnaissance result status code is invalid.")

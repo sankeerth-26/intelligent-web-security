@@ -91,7 +91,7 @@ The workflow pins verified runtime versions matching project requirements:
 
 - **Backend Runtime:** Python `3.12`
   - Configured via `actions/setup-python@v5`.
-  - Satisfies dependencies in `backend/requirements.txt` (`fastapi>=0.115`, `uvicorn>=0.34`, `SQLAlchemy>=2.0`, `Alembic>=1.13`) and `backend/requirements-dev.txt` (`pytest>=8.0,<9.0`, `httpx>=0.27`).
+  - Satisfies dependencies in `backend/requirements.txt` (`fastapi>=0.115`, `uvicorn>=0.34`, `httpx>=0.28`, `SQLAlchemy>=2.0`, `Alembic>=1.13`) and `backend/requirements-dev.txt` (`pytest>=8.0,<9.0`).
 - **Frontend Runtime:** Node.js `22`
   - Configured via `actions/setup-node@v4`.
   - LTS release line compatible with Vite 8 (`^8.3.0`), React 19 (`^19.2.0`), TypeScript ~6.0 (`~6.0.2`), and Vitest 5 (`^5.0.3`) as locked in `frontend/package-lock.json`. Vitest 5.0.3 does not support Node.js 20, and the locked `jsdom` needs at least `22.13` within Node.js 22.

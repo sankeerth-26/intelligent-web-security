@@ -266,6 +266,27 @@ def _parse_bool(name: str, raw: str | None) -> bool:
     raise ValueError(f"{name} must be 'true' or 'false'.")
 
 
+_LAB_ORIGIN = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})")
+
+
+def parse_lab_origin(raw: str | None) -> str | None:
+    """Return the lab origin, or None if lab mode is off. Anything unclear is an error.
+
+    Only the literal IPv4 loopback address is accepted. A name such as localhost
+    would need a lookup, and its result can change.
+    """
+    value = (raw or "").strip()
+    if not value:
+        return None
+    match = _LAB_ORIGIN.fullmatch(value)
+    if match is None or int(match[1]) > 65535:
+        raise ValueError(
+            "LAB_TARGET_ORIGIN must look like http://127.0.0.1:3000, with the literal "
+            "address (not localhost), a port and no path."
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     """Immutable application settings container."""
@@ -274,6 +295,7 @@ class Settings:
     cors_allowed_origins: tuple[str, ...] = DEFAULT_CORS_ORIGINS
     environment: str = "development"
     simulation_mode: bool = False
+    lab_target_origin: str | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -299,6 +321,7 @@ class Settings:
             simulation_mode=_parse_bool(
                 "SIMULATION_MODE", source.get("SIMULATION_MODE")
             ),
+            lab_target_origin=parse_lab_origin(source.get("LAB_TARGET_ORIGIN")),
         )
 
 

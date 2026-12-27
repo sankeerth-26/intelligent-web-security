@@ -213,6 +213,7 @@ def test_running_assessment_can_complete_or_fail(
     assert terminal["created_at"] == assessment["created_at"]
     assert terminal["started_at"] == started["started_at"]
     assert terminal["completed_at"].endswith("Z")
+    assert terminal["error_code"] is None  # Only a lab run records "cancelled".
     assert client.get(f"/api/assessments/{assessment['id']}").json() == terminal
 
 

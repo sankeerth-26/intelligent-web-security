@@ -1,7 +1,7 @@
 """Minimal request and response schemas for target and assessment metadata."""
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -13,7 +13,6 @@ from pydantic import (
 )
 from pydantic.networks import HttpUrl
 
-from app.simulation import EXECUTION_MODE
 from app.url_privacy import (
     check_new_url,
     contains_secret,
@@ -91,11 +90,30 @@ class AssessmentRead(BaseModel):
     completed_at: datetime | None
     outcome: str | None = None
     error_code: str | None = None
-    execution_mode: str = EXECUTION_MODE
+    execution_mode: str
+    lab_profile: str | None = None
+    target_version: str | None = None
 
     @field_serializer("created_at", "started_at", "completed_at")
     def serialize_timestamps(self, value: datetime | None) -> datetime | None:
         return _as_utc(value) if value is not None else None
+
+
+class LabApprovalCreate(BaseModel):
+    """An explicit approval. It names the address, but cannot choose another one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    origin: str = Field(max_length=64)
+    confirmation: Literal["I am authorized to assess this local application"]
+
+
+class LabApprovalRead(BaseModel):
+    assessment_id: int
+    origin: str
+    application: str
+    max_requests: int
+    expires_at: datetime
 
 
 class FindingRead(BaseModel):
@@ -114,6 +132,7 @@ class FindingRead(BaseModel):
     remediation_reference: str
     evidence: str | None = None
     created_at: datetime
+    execution_mode: str
 
     @field_serializer("target_path")
     def hide_path_secrets(self, value: str) -> str:
@@ -144,7 +163,7 @@ class FindingOverviewRead(BaseModel):
     affected_component: str
     target_path: str
     created_at: datetime
-    execution_mode: str = EXECUTION_MODE
+    execution_mode: str
     evidence_summary: str | None = None
     remediation_title: str
 
@@ -165,6 +184,18 @@ class SimulationTargetRead(BaseModel):
     description: str
 
 
+class LocalLabRead(BaseModel):
+    """What an approval would allow. The dashboard shows this and cannot change it."""
+
+    origin: str
+    application: str
+    profile: str
+    requests: list[str]
+    max_requests: int
+    approval_seconds: int
+    confirmation: str
+
+
 class SystemInfoRead(BaseModel):
     environment: str
     database_available: bool
@@ -174,6 +205,8 @@ class SystemInfoRead(BaseModel):
     transport: str
     rules: list[DetectionRuleRead]
     simulation_targets: list[SimulationTargetRead]
+    # None while lab mode is off. The other fields describe the simulated mode.
+    local_lab: LocalLabRead | None
 
 
 class RemediationGuidanceRead(BaseModel):
@@ -244,7 +277,10 @@ class AssessmentReportRead(BaseModel):
     recommendations: list[RemediationGuidanceRead]
     advisory_notice: str
     execution_mode: str
-    simulation_notice: str
+    mode_notice: str
+    lab_profile: str | None = None
+    target_version: str | None = None
+    not_evaluated: list[str]
 
     @field_serializer("generated_at")
     def serialize_generated_at(self, value: datetime) -> datetime:

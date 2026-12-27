@@ -19,6 +19,30 @@ export const classificationLabels: Record<FindingClassification, string> = {
   inconclusive: 'Inconclusive',
 }
 
+export type Mode = 'simulated' | 'local_lab' | 'unknown'
+
+export const modeLabels: Record<Mode, string> = {
+  simulated: 'Simulated',
+  local_lab: 'Local lab assessment',
+  unknown: 'Unknown mode',
+}
+
+/** An unexpected value is shown as unknown, never as one of the known modes. */
+export function modeOf(item: { execution_mode: string }): Mode {
+  const value = item.execution_mode
+  return value === 'simulated' || value === 'local_lab' ? value : 'unknown'
+}
+
+/** For example "3 simulated, 1 local lab". */
+export function modeCounts(items: { execution_mode: string }[]): string {
+  const count = (mode: Mode) => items.filter((item) => modeOf(item) === mode).length
+  const unknown = count('unknown')
+  return (
+    `${count('simulated')} simulated, ${count('local_lab')} local lab` +
+    (unknown > 0 ? `, ${unknown} unknown mode` : '')
+  )
+}
+
 const categoryLabels: Record<string, string> = {
   transport_security: 'Transport security',
   header_security: 'Security headers',
@@ -89,11 +113,30 @@ const failureMessages: Record<string, string> = {
   invalid_request: 'The target URL cannot be assessed. Check the address of this target.',
   response_too_large: 'The response exceeded the size limit, so no checks were run.',
   invalid_response_metadata: 'The response was malformed, so no checks were run.',
+  lab_unreachable:
+    'The local lab application did not answer correctly or in time, so no checks were run.',
+  target_not_recognized:
+    'The configured address did not answer like the expected lab application, so no checks were run.',
+  authorization_expired:
+    'The authorization ended during the run, so the remaining requests were not sent. Create a new assessment to try again.',
+  cancelled: 'The run was stopped, so the remaining requests were not sent.',
 }
 
-export function failureMessage(assessment: Pick<Assessment, 'error_code'>): string {
+/** Where the general wording would be wrong for a lab run. */
+const labFailureMessages: Record<string, string> = {
+  authorization_denied:
+    'Authorization denied. No valid approval was open for this lab run, so nothing was contacted.',
+  unsafe_destination:
+    'Destination blocked. The connection did not match the configured lab address.',
+  timed_out: 'The lab run reached its time limit, so the remaining requests were not sent.',
+}
+
+export function failureMessage(
+  assessment: Pick<Assessment, 'error_code' | 'execution_mode'>,
+): string {
   if (assessment.error_code) {
     return (
+      (modeOf(assessment) === 'local_lab' ? labFailureMessages[assessment.error_code] : undefined) ??
       failureMessages[assessment.error_code] ??
       'The assessment stopped because of an internal error. Create a new one to try again.'
     )

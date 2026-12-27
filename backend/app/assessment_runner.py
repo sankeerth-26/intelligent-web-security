@@ -11,12 +11,16 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+import httpx
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.authorization.contracts import ManualApprovalRecord
 from app.authorization.provider import AssessmentGrantProvider
 from app.execution.target import normalize_target_url
+from app.execution_mode import ExecutionMode
+from app.lab import LabAuthorizationRegistry, LabAuthorizationSession, LabOrigin
+from app.lab_profile import JUICE_SHOP
 from app.models import Assessment, TargetApplication, VulnerabilityFindingRecord, utc_now
 from app.pipeline import PipelineResult, SecurityPipeline
 from app.reconnaissance.contracts import (
@@ -26,9 +30,15 @@ from app.reconnaissance.contracts import (
     TransportResponse,
 )
 from app.reconnaissance.executor import ReconnaissanceExecutor
+from app.reconnaissance.lab_executor import LabReconnaissanceExecutor
+from app.reconnaissance.lab_transport import LabHttpTransport
 from app.reconnaissance.transport import FakeReconnaissanceTransport
 from app.simulation import SYNTHETIC_SCENARIOS, SimulationApprovalIssuer
-from app.vulnerability_detection import SIMULATION_RULES, VulnerabilityDetector
+from app.vulnerability_detection import (
+    DEFAULT_RULES,
+    SIMULATION_RULES,
+    VulnerabilityDetector,
+)
 from app.vulnerability_service import ServiceOutcome
 
 
@@ -129,7 +139,13 @@ class AssessmentRunner:
         simulation_issuer: SimulationApprovalIssuer | None = None,
         target_path: str | None = None,
         timeout_seconds: float = 30.0,
+        lab_registry: LabAuthorizationRegistry | None = None,
+        lab_transport: LabHttpTransport | None = None,
     ) -> None:
+        if (lab_registry is None) != (lab_transport is None):
+            raise ValueError("Lab mode needs both a registry and a transport.")
+        self.lab_registry = lab_registry
+        self._lab_transport = lab_transport
         self._session_factory = session_factory
         self._pipeline = pipeline
         self._pipeline_factory = pipeline_factory
@@ -159,6 +175,25 @@ class AssessmentRunner:
 
     async def run_assessment(self, assessment_id: int) -> AssessmentExecutionOutcome:
         """Run an assessment through the security pipeline and persist results."""
+        try:
+            return await self._run_assessment(assessment_id)
+        finally:
+            # Whatever happened, no further lab request may follow.
+            if self.lab_registry is not None:
+                self.lab_registry.revoke(assessment_id)
+
+    def _lab_pipeline(
+        self, session: Session, lab_session: LabAuthorizationSession
+    ) -> SecurityPipeline:
+        executor = LabReconnaissanceExecutor(
+            self._lab_transport,
+            lab_session,
+            grant_provider=AssessmentGrantProvider(session, self.lab_registry),
+        )
+        # DEFAULT_RULES only: the SQL injection and XSS rules read synthetic pages.
+        return SecurityPipeline(executor, detector=VulnerabilityDetector(DEFAULT_RULES))
+
+    async def _run_assessment(self, assessment_id: int) -> AssessmentExecutionOutcome:
         with self._session_factory() as session:
             assessment = session.get(Assessment, assessment_id)
             if assessment is None:
@@ -195,11 +230,31 @@ class AssessmentRunner:
                     findings_count=0,
                 )
 
-            pipeline = (
-                self._pipeline_factory(session)
-                if self._pipeline_factory is not None
-                else self._pipeline
-            )
+            lab_session: LabAuthorizationSession | None = None
+            if assessment.execution_mode != ExecutionMode.SIMULATED:
+                if self.lab_registry is not None:
+                    lab_session = self.lab_registry.session_for(assessment_id)
+                if lab_session is None:
+                    # Never continue with synthetic data instead.
+                    assessment.status = "failed"
+                    assessment.outcome = ServiceOutcome.EXECUTION_FAILED.value
+                    assessment.error_code = ReconErrorCode.AUTHORIZATION_DENIED.value
+                    assessment.completed_at = utc_now()
+                    session.commit()
+                    return AssessmentExecutionOutcome(
+                        assessment_id=assessment_id,
+                        status="failed",
+                        outcome=ServiceOutcome.EXECUTION_FAILED.value,
+                        error_code=ReconErrorCode.AUTHORIZATION_DENIED.value,
+                        findings_count=0,
+                    )
+                pipeline = self._lab_pipeline(session, lab_session)
+            else:
+                pipeline = (
+                    self._pipeline_factory(session)
+                    if self._pipeline_factory is not None
+                    else self._pipeline
+                )
 
             if pipeline is None:
                 assessment.status = "failed"
@@ -219,7 +274,11 @@ class AssessmentRunner:
             # Build normalized reconnaissance request
             try:
                 normalized_target = normalize_target_url(target.base_url)
-                approval_id = self._approval_id_resolver(target.id, assessment.id)
+                approval_id = (
+                    lab_session.session_id
+                    if lab_session is not None
+                    else self._approval_id_resolver(target.id, assessment.id)
+                )
                 recon_request = ReconnaissanceRequest(
                     assessment_id=assessment.id,
                     target_id=target.id,
@@ -250,7 +309,7 @@ class AssessmentRunner:
         # Execute pipeline outside of DB session
         simulation_approved = False
         try:
-            if self._simulation_issuer is not None:
+            if self._simulation_issuer is not None and lab_session is None:
                 simulation_approved = self._simulation_issuer.issue(
                     normalized_target,
                     target_id=target_id,
@@ -312,6 +371,12 @@ class AssessmentRunner:
                 outcome_value = (
                     outcome.value if hasattr(outcome, "value") else str(outcome)
                 )
+                reconnaissance = pipeline_result.reconnaissance
+                target_version = (
+                    reconnaissance.target_version
+                    if lab_session is not None and reconnaissance is not None
+                    else None
+                )
                 finished_at = utc_now()
                 # Claim the row and check its state in one statement. Otherwise a
                 # manual /fail that commits after the check above is overwritten.
@@ -326,6 +391,7 @@ class AssessmentRunner:
                         outcome=outcome_value,
                         error_code=error_code,
                         completed_at=finished_at,
+                        target_version=target_version,
                     )
                     .execution_options(synchronize_session=False)
                 )
@@ -409,11 +475,14 @@ def create_default_assessment_runner(
     target_path: str | None = None,
     timeout_seconds: float = 30.0,
     simulation_mode: bool = False,
+    lab_target_origin: str | None = None,
+    lab_http_transport: httpx.AsyncBaseTransport | None = None,
 ) -> AssessmentRunner:
     """Factory creating a fully wired AssessmentRunner with standard offline pipeline.
 
     This is the only place that enables simulation approvals, and it always
-    pairs them with FakeReconnaissanceTransport.
+    pairs them with FakeReconnaissanceTransport. Lab support is added only when an
+    origin is configured. ``lab_http_transport`` replaces the network in tests.
     """
     if session_factory is None:
         from app.database import SessionLocal
@@ -455,6 +524,12 @@ def create_default_assessment_runner(
         )
         return SecurityPipeline(executor, detector=detector)
 
+    lab_registry = lab_transport = None
+    if lab_target_origin is not None:
+        origin = LabOrigin.parse(lab_target_origin)
+        lab_registry = LabAuthorizationRegistry(origin, JUICE_SHOP, session_factory)
+        lab_transport = LabHttpTransport(origin, http_transport=lab_http_transport)
+
     return AssessmentRunner(
         session_factory=session_factory,
         pipeline_factory=pipeline_factory,
@@ -464,4 +539,6 @@ def create_default_assessment_runner(
         ),
         target_path=target_path,
         timeout_seconds=timeout_seconds,
+        lab_registry=lab_registry,
+        lab_transport=lab_transport,
     )

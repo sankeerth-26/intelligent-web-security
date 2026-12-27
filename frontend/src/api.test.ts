@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
   apiBaseUrl,
+  approveLabAssessment,
   createAssessment,
   createTarget,
   downloadAssessmentReportExport,
@@ -127,6 +128,61 @@ describe('frontend API helpers', () => {
 
     await expect(startAssessment(9)).rejects.toMatchObject({
       status: 409,
+      message: 'The assessment state has changed. Refresh and try again.',
+    })
+  })
+
+  it('sends only the address and confirmation that the backend supplied', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse({}, 201)))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await approveLabAssessment(9, {
+      origin: 'http://127.0.0.1:3000',
+      application: 'Lab app',
+      profile: 'lab-1',
+      requests: ['GET /'],
+      max_requests: 10,
+      approval_seconds: 300,
+      confirmation: 'I confirm',
+    })
+    await startAssessment(9)
+
+    expect(fetchMock.mock.calls).toEqual([
+      [
+        `${apiBaseUrl}/api/assessments/9/lab-approval`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"origin":"http://127.0.0.1:3000","confirmation":"I confirm"}',
+        },
+      ],
+      [`${apiBaseUrl}/api/assessments/9/start`, { method: 'POST' }],
+    ])
+  })
+
+  it.each([
+    [409, 'lab_not_configured', /Local lab mode is off/],
+    [403, 'approval_not_local', /did not come from the dashboard on this computer/],
+    [409, 'lab_address_mismatch', /does not match the lab address/],
+    [409, 'assessment_not_approvable', /can no longer be approved/],
+    [409, 'approval_missing', /No approval was found/],
+    [409, 'approval_expired', /approval expired/],
+    [409, 'approval_already_used', /already started, so its approval is used/],
+    [409, 'lab_busy', /Another local lab assessment is running/],
+  ])('explains the refusal %s %s without backend text', async (status, code, message) => {
+    const body = { detail: { code, message: 'internal wording' } }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(body, status)))
+    const error = await startAssessment(9).catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ status, code })
+    expect((error as Error).message).toMatch(message)
+    expect((error as Error).message).not.toContain('internal wording')
+  })
+
+  it.each(['new_code', 'constructor', 7])('does not trust an unknown refusal code: %s', async (code) => {
+    const body = { detail: { code, message: 'internal wording' } }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(body, 409)))
+    await expect(startAssessment(9)).rejects.toMatchObject({
+      code: null,
       message: 'The assessment state has changed. Refresh and try again.',
     })
   })

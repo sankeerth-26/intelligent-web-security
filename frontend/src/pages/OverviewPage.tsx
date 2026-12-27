@@ -1,10 +1,12 @@
+import { useState } from 'react'
 import { getAllAssessments, getFindings, getTargets, type SeverityLevel } from '../api'
 import {
   BarList,
   EmptyState,
   ErrorNotice,
+  ModeBadge,
+  ModeFilter,
   PageHeader,
-  SimulatedBadge,
   StatTile,
   StatusPill,
   severityBars,
@@ -14,8 +16,11 @@ import {
   failureMessage,
   formatTimestamp,
   isFinished,
+  modeCounts,
+  modeOf,
   notEvaluatedMessage,
   statusLabels,
+  type Mode,
 } from '../format'
 import { useLoad, usePolling } from '../hooks'
 
@@ -31,12 +36,18 @@ async function loadOverview() {
 export function OverviewPage() {
   const { data, error, loading, reload, refresh } = useLoad(loadOverview)
   usePolling(refresh, data?.assessments.some((item) => item.status === 'running') ?? false)
+  const [mode, setMode] = useState<Mode | ''>('')
 
   const header = (
     <PageHeader
       title="Overview"
       description="Totals across every target and assessment stored in this workspace."
     >
+      {data && (
+        <div className="filters">
+          <ModeFilter value={mode} onChange={setMode} items={data.assessments} />
+        </div>
+      )}
       <button className="button button--quiet" onClick={() => void reload()} disabled={loading}>
         Refresh
       </button>
@@ -56,7 +67,11 @@ export function OverviewPage() {
     )
   }
 
-  const { targets, assessments, findings } = data
+  const { targets } = data
+  const matchesMode = (item: { execution_mode: string }) => !mode || modeOf(item) === mode
+  const assessments = data.assessments.filter(matchesMode)
+  const findings = data.findings.filter(matchesMode)
+  const isMixed = new Set(assessments.map(modeOf)).size > 1
   const confirmed = findings.filter((item) => item.classification === 'confirmed')
   const potential = findings.filter((item) => item.classification === 'potential').length
   const inconclusive = findings.filter((item) => item.classification === 'inconclusive').length
@@ -72,18 +87,29 @@ export function OverviewPage() {
       {header}
       {error && <ErrorNotice message={error} onRetry={() => void reload()} />}
 
+      {isMixed && (
+        <p className="field-hint" role="note">
+          These totals combine simulated and local lab results. Choose a mode to see them apart.
+        </p>
+      )}
+
       <section className="stat-grid" aria-label="Workspace totals">
-        <StatTile label="Targets" value={targets.length} note="Registered" href="#/targets" />
+        <StatTile
+          label="Targets"
+          value={targets.length}
+          note="Registered, all modes"
+          href="#/targets"
+        />
         <StatTile
           label="Assessments"
           value={assessments.length}
-          note={`${finished} finished`}
+          note={`${finished} finished; ${modeCounts(assessments)}`}
           href="#/targets"
         />
         <StatTile
           label="Confirmed findings"
           value={confirmed.length}
-          note="Synthetic data, all runs"
+          note={modeCounts(confirmed)}
           href="#/findings"
         />
         <StatTile
@@ -121,11 +147,10 @@ export function OverviewPage() {
       </div>
 
       <section className="panel" aria-labelledby="recent-heading">
-        <div className="panel-heading">
-          <h2 id="recent-heading">Recent assessments</h2>
-          <SimulatedBadge />
-        </div>
-        {assessments.length === 0 ? (
+        <h2 id="recent-heading">Recent assessments</h2>
+        {assessments.length === 0 && data.assessments.length > 0 ? (
+          <EmptyState title="No assessments in this mode">Choose another mode to see more.</EmptyState>
+        ) : assessments.length === 0 ? (
           <EmptyState title="No assessments yet">
             <a href="#/targets">Add a target</a> and start an assessment to see it here.
           </EmptyState>
@@ -136,6 +161,7 @@ export function OverviewPage() {
                 <tr>
                   <th scope="col">Assessment</th>
                   <th scope="col">Target</th>
+                  <th scope="col">Mode</th>
                   <th scope="col">Status</th>
                   <th scope="col">Result</th>
                   <th scope="col">Created</th>
@@ -158,6 +184,9 @@ export function OverviewPage() {
                       </td>
                       <td>{targetNames.get(item.target_application_id) ?? 'Unknown target'}</td>
                       <td>
+                        <ModeBadge item={item} />
+                      </td>
+                      <td>
                         <StatusPill status={item.status} />
                       </td>
                       <td>
@@ -169,7 +198,9 @@ export function OverviewPage() {
                               ? notEvaluatedMessage(item)
                               : own.length > 0
                                 ? counts.join(', ')
-                                : 'No findings from the evaluated checks'}
+                                : modeOf(item) === 'local_lab'
+                                  ? 'No findings from the evaluated checks. The report lists the checks that were not evaluated.'
+                                  : 'No findings from the evaluated checks'}
                       </td>
                       <td>{formatTimestamp(item.created_at)}</td>
                     </tr>

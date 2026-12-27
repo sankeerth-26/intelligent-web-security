@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { getHealth, getSystemInfo } from './api'
+import { getHealth, getSystemInfo, type SystemInfo } from './api'
 import { useLoad, useRoute, type Route } from './hooks'
 import { FindingsPage } from './pages/FindingsPage'
 import { OverviewPage } from './pages/OverviewPage'
@@ -43,6 +43,32 @@ function useConnection(): ConnectionState {
     }
   }, [])
   return connection
+}
+
+/** Describes new assessments. Stored results carry their own mode. */
+function ModeBanner({ system }: { system: SystemInfo | null }) {
+  if (!system) {
+    return (
+      <p className="mode-banner mode-banner--unknown" role="note">
+        The current mode is not known yet. Every stored result shows its own mode.
+      </p>
+    )
+  }
+  const lab = system.local_lab
+  const simulation = system.simulation_mode
+    ? 'Simulation mode is on for hosts ending in .test.'
+    : 'Simulation mode is off, so simulated assessments are denied.'
+  return lab ? (
+    <p className="mode-banner mode-banner--local_lab" role="note">
+      <strong>Local lab is on.</strong> After an approval, an assessment can contact{' '}
+      {lab.application} at <code>{lab.origin}</code>. No other address is contacted. {simulation}
+    </p>
+  ) : (
+    <p className="mode-banner" role="note">
+      <strong>Local lab is off.</strong> New assessments use simulated data, and no website is
+      contacted. {simulation}
+    </p>
+  )
 }
 
 export default function App() {
@@ -95,14 +121,7 @@ export default function App() {
       </aside>
 
       <main className="content" ref={main} tabIndex={-1}>
-        <p className="mode-banner" role="note">
-          <strong>Simulated data only.</strong> Results come from synthetic responses; no website is
-          contacted.
-          {system &&
-            (system.simulation_mode
-              ? ' Simulation mode is on for hosts ending in .test.'
-              : ' Simulation mode is off, so new assessments are denied.')}
-        </p>
+        <ModeBanner system={system} />
 
         {route.page === 'overview' && <OverviewPage />}
         {route.page === 'targets' && <TargetsPage system={system} />}

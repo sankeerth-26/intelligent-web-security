@@ -13,7 +13,7 @@ import {
   type SystemInfo,
   type Target,
 } from '../api'
-import { EmptyState, ErrorNotice, PageHeader, SimulatedBadge, StatusPill } from '../components'
+import { EmptyState, ErrorNotice, ModeBadge, PageHeader, StatusPill } from '../components'
 import {
   checksWereEvaluated,
   errorMessage,
@@ -21,9 +21,11 @@ import {
   formatTimestamp,
   hasCredentials,
   isFinished,
+  modeOf,
   notEvaluatedMessage,
 } from '../format'
 import { usePolling } from '../hooks'
+import { LabApprovalDialog } from '../LabApprovalDialog'
 import { ReportView } from '../ReportView'
 
 const STALLED_AFTER_MS = 60_000
@@ -45,6 +47,23 @@ function isStalled(assessment: Assessment): boolean {
   )
 }
 
+/** Says why a pending assessment cannot be started here, or returns null if it can. */
+function startObstacle(assessment: Assessment, system: SystemInfo | null): string | null {
+  const mode = modeOf(assessment)
+  if (mode === 'simulated') return null
+  if (mode === 'unknown') {
+    return 'This assessment has a mode that this dashboard does not know, so it cannot be started here.'
+  }
+  if (!system) return 'The local lab settings are not available, so this assessment cannot be approved.'
+  if (!system.local_lab) {
+    return 'Local lab mode is off, so this assessment cannot be approved or started.'
+  }
+  if (assessment.lab_profile !== system.local_lab.profile) {
+    return 'The lab profile has changed since this assessment was created. Create a new assessment.'
+  }
+  return null
+}
+
 export function TargetsPage({ system }: { system: SystemInfo | null }) {
   const [targets, setTargets] = useState<Target[]>([])
   const [selectedTargetId, setSelectedTargetId] = useState<number | null>(null)
@@ -55,6 +74,7 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
   const [assessmentSaving, setAssessmentSaving] = useState(false)
   const [startingAssessmentId, setStartingAssessmentId] = useState<number | null>(null)
   const [startedAssessmentId, setStartedAssessmentId] = useState<number | null>(null)
+  const [approving, setApproving] = useState<Assessment | null>(null)
   const [targetError, setTargetError] = useState('')
   const [targetFormError, setTargetFormError] = useState('')
   const [assessmentError, setAssessmentError] = useState('')
@@ -129,6 +149,7 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
     setAssessmentError('')
     setAssessmentSuccess('')
     setStartedAssessmentId(null)
+    setApproving(null)
     setPollFailed(false)
     if (selectedTargetId === null) {
       setAssessmentsLoading(false)
@@ -231,20 +252,20 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
     }
   }
 
+  function showStarted(targetId: number, updated: Assessment) {
+    if (selectedRef.current !== targetId) return
+    listSequence.current += 1
+    setAssessments((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+    setStartedAssessmentId(updated.id)
+  }
+
   async function handleStartAssessment(targetId: number, assessmentId: number) {
     if (startingAssessmentId !== null) return
     setStartingAssessmentId(assessmentId)
     setAssessmentError('')
     setAssessmentSuccess('')
     try {
-      const updated = await startAssessment(assessmentId)
-      if (selectedRef.current === targetId) {
-        listSequence.current += 1
-        setAssessments((current) =>
-          current.map((item) => (item.id === assessmentId ? updated : item)),
-        )
-        setStartedAssessmentId(assessmentId)
-      }
+      showStarted(targetId, await startAssessment(assessmentId))
     } catch (error) {
       if (selectedRef.current !== targetId) return
       if (error instanceof ApiError && error.status === 409) {
@@ -368,10 +389,26 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
               autoComplete="off"
             />
             <p className="field-hint">
-              The URL is never contacted. Do not enter secrets: common names for passwords, tokens and
-              keys are rejected, but not every secret is recognized. Other query values are saved,
-              but hidden here and in reports.
+              Saving does not contact the URL. Do not enter secrets: common names for passwords,
+              tokens and keys are rejected, but not every secret is recognized. Other query values
+              are saved, but hidden here and in reports.
             </p>
+            {system?.local_lab && (
+              <div className="examples">
+                <span className="field-hint">Use the configured local lab:</span>
+                <button
+                  type="button"
+                  className="chip chip--lab"
+                  onClick={() => {
+                    if (!system.local_lab) return
+                    setName(system.local_lab.application)
+                    setBaseUrl(system.local_lab.origin)
+                  }}
+                >
+                  {system.local_lab.application}
+                </button>
+              </div>
+            )}
             {system !== null && system.simulation_targets.length > 0 && (
               <div className="examples">
                 <span className="field-hint">Use a simulated example:</span>
@@ -477,7 +514,7 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
                       <div className="assessment-card__top">
                         <h3>Assessment #{assessment.id}</h3>
                         <div className="badge-row">
-                          <SimulatedBadge />
+                          <ModeBadge item={assessment} />
                           <StatusPill status={assessment.status} />
                         </div>
                       </div>
@@ -498,7 +535,9 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
                       {assessment.status === 'failed' && (
                         <p className="notice notice--failure">
                           {failureMessage(assessment)}
-                          {assessment.error_code === 'authorization_denied' && system !== null && (
+                          {assessment.error_code === 'authorization_denied' &&
+                            modeOf(assessment) === 'simulated' &&
+                            system !== null && (
                             <>
                               {' '}
                               {system.simulation_mode
@@ -524,17 +563,47 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
                           </button>
                         </div>
                       )}
-                      {assessment.status === 'pending' && (
-                        <button
-                          className="button button--secondary"
-                          onClick={() =>
-                            void handleStartAssessment(selectedTarget.id, assessment.id)
-                          }
-                          disabled={startingAssessmentId !== null}
-                        >
-                          {startingAssessmentId === assessment.id ? 'Starting…' : 'Start assessment'}
-                        </button>
-                      )}
+                      {/* A lab session ends after 45 seconds, so waiting for the notice
+                          above would leave no way to stop a run. */}
+                      {assessment.status === 'running' &&
+                        modeOf(assessment) === 'local_lab' &&
+                        !isStalled(assessment) && (
+                          <button
+                            className="button button--secondary"
+                            onClick={() => void handleMarkFailed(selectedTarget.id, assessment.id)}
+                          >
+                            Stop run
+                          </button>
+                        )}
+                      {assessment.status === 'pending' &&
+                        (startObstacle(assessment, system) !== null ? (
+                          <p className="notice notice--warning">
+                            {startObstacle(assessment, system)}
+                          </p>
+                        ) : modeOf(assessment) === 'local_lab' ? (
+                          <button
+                            className="button button--secondary"
+                            onClick={() => {
+                              setAssessmentError('')
+                              setAssessmentSuccess('')
+                              setApproving(assessment)
+                            }}
+                          >
+                            Review and approve
+                          </button>
+                        ) : (
+                          <button
+                            className="button button--secondary"
+                            onClick={() =>
+                              void handleStartAssessment(selectedTarget.id, assessment.id)
+                            }
+                            disabled={startingAssessmentId !== null}
+                          >
+                            {startingAssessmentId === assessment.id
+                              ? 'Starting…'
+                              : 'Start assessment'}
+                          </button>
+                        ))}
                       {isFinished(assessment) && (
                         <button
                           className="button button--secondary"
@@ -564,6 +633,24 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
           )}
         </section>
       </div>
+
+      {approving && selectedTarget && system?.local_lab && (
+        <LabApprovalDialog
+          // Changed lab settings start over, so that nothing unseen can be approved.
+          key={`${approving.id} ${JSON.stringify(system.local_lab)}`}
+          assessment={approving}
+          targetName={selectedTarget.name}
+          lab={system.local_lab}
+          onStarted={(updated) => {
+            setApproving(null)
+            showStarted(selectedTarget.id, updated)
+          }}
+          onClose={() => {
+            setApproving(null)
+            void refreshAssessmentList(selectedTarget.id)
+          }}
+        />
+      )}
     </>
   )
 }

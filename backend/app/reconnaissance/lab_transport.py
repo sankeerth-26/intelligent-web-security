@@ -1,0 +1,184 @@
+"""The only code in this application that opens an HTTP connection to a target.
+
+It sends GET requests from a fixed profile to one literal loopback address. The
+address comes from the configuration, not from a target record, and every request
+is authorized by the session first. Page text never leaves this module.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+import logging
+
+import httpx
+
+from app.execution.target import NormalizedTarget
+from app.lab import LAB_HOST, LabAuthorizationSession, LabOrigin
+from app.lab_profile import ProfileRequest
+
+from .contracts import (
+    ALLOWED_METADATA_HEADERS,
+    MAX_RESPONSE_BYTES,
+    ReconErrorCode,
+    ReconnaissanceTransportError,
+    TransportResponse,
+)
+
+REQUEST_TIMEOUT_SECONDS = 5.0
+PAUSE_SECONDS = 0.1
+USER_AGENT = "Sentinel-Local-Lab/1"
+
+# These libraries log request addresses and headers at the lower levels.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
+
+
+@dataclass(frozen=True, slots=True)
+class LabResponse:
+    status_code: int
+    headers: dict[str, str] = field(repr=False)
+    body: bytes = field(repr=False)
+
+
+class LabHttpTransport:
+    """Send one authorized request at a time, without any automatic behaviour.
+
+    ``http_transport`` exists for tests, which pass ``httpx.MockTransport``.
+    """
+
+    def __init__(
+        self,
+        origin: LabOrigin,
+        *,
+        http_transport: httpx.AsyncBaseTransport | None = None,
+        request_timeout: float = REQUEST_TIMEOUT_SECONDS,
+    ) -> None:
+        self._origin = origin
+        self._http_transport = http_transport
+        self._request_timeout = request_timeout
+
+    async def send(
+        self,
+        session: LabAuthorizationSession,
+        request: ProfileRequest,
+        *,
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
+    ) -> LabResponse:
+        session.authorize_request(self._origin, request)
+        try:
+            # httpx limits each single read. This limits the request as a whole,
+            # so a server cannot keep it open by sending one byte at a time.
+            async with asyncio.timeout(self._request_timeout):
+                return await self._send(session, request, max_response_bytes)
+        except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, OSError):
+            raise ReconnaissanceTransportError(
+                ReconErrorCode.LAB_UNREACHABLE
+            ) from None
+
+    async def _send(
+        self,
+        session: LabAuthorizationSession,
+        request: ProfileRequest,
+        max_response_bytes: int,
+    ) -> LabResponse:
+        # A new client for each request keeps no cookies and no connection.
+        # trust_env=False ignores proxy variables and .netrc credentials.
+        async with httpx.AsyncClient(
+            transport=self._http_transport or httpx.AsyncHTTPTransport(
+                retries=0, trust_env=False
+            ),
+            trust_env=False,
+            follow_redirects=False,
+            timeout=self._request_timeout,
+        ) as client:
+            async with client.stream(
+                "GET",
+                self._origin.url + request.path,
+                headers={
+                    "accept": request.accept,
+                    "accept-encoding": "identity",
+                    "connection": "close",
+                    "user-agent": USER_AGENT,
+                },
+            ) as response:
+                self._check_peer(response)
+                if response.headers.get("content-encoding", "identity") != "identity":
+                    raise ReconnaissanceTransportError(
+                        ReconErrorCode.INVALID_RESPONSE_METADATA
+                    )
+                body = bytearray()
+                async for chunk in response.aiter_raw():
+                    session.check()
+                    if len(body) + len(chunk) > max_response_bytes:
+                        raise ReconnaissanceTransportError(
+                            ReconErrorCode.RESPONSE_TOO_LARGE
+                        )
+                    body += chunk
+                return LabResponse(
+                    status_code=response.status_code,
+                    # Set-Cookie and every other header are dropped here.
+                    headers={
+                        name: value
+                        for name, value in response.headers.items()
+                        if name in ALLOWED_METADATA_HEADERS
+                    },
+                    body=bytes(body),
+                )
+
+    def _check_peer(self, response: httpx.Response) -> None:
+        """Refuse a reply unless it came from the configured address and port."""
+        stream = response.extensions.get("network_stream")
+        peer = stream.get_extra_info("server_addr") if stream is not None else None
+        if not peer or tuple(peer[:2]) != (LAB_HOST, self._origin.port):
+            raise ReconnaissanceTransportError(ReconErrorCode.UNSAFE_DESTINATION)
+
+
+class LabRun:
+    """Run the profile once: recognize the application, then read its page."""
+
+    def __init__(
+        self,
+        transport: LabHttpTransport,
+        session: LabAuthorizationSession,
+        *,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._transport = transport
+        self._session = session
+        self._sleep = sleep
+        self.target_version: str | None = None
+
+    @property
+    def request_count(self) -> int:
+        return self._session.request_count
+
+    async def get_metadata(
+        self, target: NormalizedTarget, *, max_response_bytes: int
+    ) -> TransportResponse:
+        if not self._session.origin.is_target(target.original_url):
+            raise ReconnaissanceTransportError(ReconErrorCode.SCOPE_DENIED)
+        profile = self._session.profile
+        identity = await self._transport.send(
+            self._session, profile.identity, max_response_bytes=max_response_bytes
+        )
+        version = (
+            profile.read_version(identity.body) if identity.status_code == 200 else None
+        )
+        if version is None:
+            raise ReconnaissanceTransportError(ReconErrorCode.TARGET_NOT_RECOGNIZED)
+
+        await self._sleep(PAUSE_SECONDS)
+        page = await self._transport.send(
+            self._session, profile.page, max_response_bytes=max_response_bytes
+        )
+        if page.status_code != 200 or profile.page_marker.encode() not in page.body:
+            raise ReconnaissanceTransportError(ReconErrorCode.TARGET_NOT_RECOGNIZED)
+        self.target_version = version
+        return TransportResponse(
+            status_code=page.status_code,
+            content_type=page.headers.get("content-type"),
+            bytes_received=len(page.body),
+            headers=page.headers,
+        )

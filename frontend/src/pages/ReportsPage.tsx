@@ -1,12 +1,21 @@
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { getAllAssessments, getAssessmentReport, getTargets } from '../api'
-import { EmptyState, ErrorNotice, PageHeader, SimulatedBadge, StatusPill } from '../components'
+import {
+  EmptyState,
+  ErrorNotice,
+  ModeBadge,
+  ModeFilter,
+  PageHeader,
+  StatusPill,
+} from '../components'
 import {
   checksWereEvaluated,
   failureMessage,
   formatTimestamp,
   isFinished,
+  modeOf,
   notEvaluatedMessage,
+  type Mode,
 } from '../format'
 import { useLoad } from '../hooks'
 import { ReportView } from '../ReportView'
@@ -19,6 +28,8 @@ async function loadReportList() {
 function ReportList() {
   const { data, error, loading, reload } = useLoad(loadReportList)
   const targets = new Map(data?.targets.map((target) => [target.id, target]))
+  const [mode, setMode] = useState<Mode | ''>('')
+  const visible = data?.assessments.filter((item) => !mode || modeOf(item) === mode) ?? []
 
   return (
     <>
@@ -26,7 +37,11 @@ function ReportList() {
         title="Reports"
         description="One report for each finished assessment. Open a report to read or export it."
       >
-        <SimulatedBadge />
+        {data && data.assessments.length > 0 && (
+          <div className="filters">
+            <ModeFilter value={mode} onChange={setMode} items={data.assessments} />
+          </div>
+        )}
         <button className="button button--quiet" onClick={() => void reload()} disabled={loading}>
           Refresh
         </button>
@@ -38,7 +53,10 @@ function ReportList() {
           A report becomes available when an assessment completes or fails.
         </EmptyState>
       )}
-      {data && data.assessments.length > 0 && (
+      {data && data.assessments.length > 0 && visible.length === 0 && (
+        <EmptyState title="No reports in this mode">Choose another mode to see more.</EmptyState>
+      )}
+      {visible.length > 0 && (
         <section className="panel" aria-label="Reports">
           <div className="table-scroll">
             <table>
@@ -46,12 +64,13 @@ function ReportList() {
                 <tr>
                   <th scope="col">Report</th>
                   <th scope="col">Target</th>
+                  <th scope="col">Mode</th>
                   <th scope="col">Status</th>
                   <th scope="col">Finished</th>
                 </tr>
               </thead>
               <tbody>
-                {data.assessments.map((item) => {
+                {visible.map((item) => {
                   const target = targets.get(item.target_application_id)
                   return (
                     <tr key={item.id}>
@@ -61,6 +80,9 @@ function ReportList() {
                       <td>
                         <strong>{target?.name ?? 'Unknown target'}</strong>
                         <code>{target?.base_url}</code>
+                      </td>
+                      <td>
+                        <ModeBadge item={item} />
                       </td>
                       <td>
                         <StatusPill status={item.status} />

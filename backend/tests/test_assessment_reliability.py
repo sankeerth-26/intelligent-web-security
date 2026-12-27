@@ -458,7 +458,7 @@ def test_reports_and_exports_are_labelled_simulated(api):
     api.start(assessment_id)
     report = api.report(assessment_id)
     assert report["execution_mode"] == "simulated"
-    assert "never contacted" in report["simulation_notice"]
+    assert "never contacted" in report["mode_notice"]
     base = f"/api/assessments/{assessment_id}/report/export?format="
     assert api.client.get(base + "json").json()["execution_mode"] == "simulated"
     markdown = api.client.get(base + "markdown").text

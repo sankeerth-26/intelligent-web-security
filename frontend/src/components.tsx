@@ -5,7 +5,14 @@ import type {
   OverallRiskLevel,
   SeverityLevel,
 } from './api'
-import { classificationLabels, severityOrder, statusLabels } from './format'
+import {
+  classificationLabels,
+  modeLabels,
+  modeOf,
+  severityOrder,
+  statusLabels,
+  type Mode,
+} from './format'
 
 export function PageHeader({
   title,
@@ -55,14 +62,45 @@ export function SeverityBadge({
   return <span className={`severity-badge severity-badge--${severity}`}>{severity}</span>
 }
 
-export function SimulatedBadge() {
+const modeDescriptions: Record<Mode, string> = {
+  simulated: 'Uses synthetic data; the target is not contacted',
+  local_lab: 'Uses responses of the one approved application on this computer',
+  unknown: 'The backend reported a mode that this dashboard does not know',
+}
+
+export function ModeBadge({ item }: { item: { execution_mode: string } }) {
+  const mode = modeOf(item)
   return (
-    <span
-      className="simulated-badge"
-      title="Produced from synthetic data; the target was not contacted"
-    >
-      Simulated
+    <span className={`mode-badge mode-badge--${mode}`} title={modeDescriptions[mode]}>
+      {modeLabels[mode]}
     </span>
+  )
+}
+
+/** An empty value means all modes. */
+export function ModeFilter({
+  value,
+  onChange,
+  items,
+}: {
+  value: Mode | ''
+  onChange: (mode: Mode | '') => void
+  items: { execution_mode: string }[]
+}) {
+  const modes: Mode[] = ['simulated', 'local_lab']
+  if (value === 'unknown' || items.some((item) => modeOf(item) === 'unknown')) modes.push('unknown')
+  return (
+    <label>
+      Mode
+      <select value={value} onChange={(event) => onChange(event.target.value as Mode | '')}>
+        <option value="">All</option>
+        {modes.map((mode) => (
+          <option key={mode} value={mode}>
+            {modeLabels[mode]}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }
 

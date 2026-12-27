@@ -83,6 +83,7 @@ const system: SystemInfo = {
     { rule_id: 'WEB-HEADER-002', title: 'CSP rule', category: 'header_security', severity: 'high' },
   ],
   simulation_targets: [{ url: 'https://compliant.test/', description: 'Compliant' }],
+  local_lab: null,
 }
 
 function open(hash: string) {
@@ -308,7 +309,8 @@ describe('SQL injection and XSS results', () => {
       outcome: 'findings_detected',
       error_code: null,
       generated_at: CREATED,
-      simulation_notice: 'SIMULATED ASSESSMENT: the target was never contacted.',
+      execution_mode: 'simulated',
+      mode_notice: 'SIMULATED ASSESSMENT: the target was never contacted.',
       summary: {
         overall_risk: 'critical',
         risk_description: 'Critical.',
@@ -344,7 +346,7 @@ describe('SQL injection and XSS results', () => {
     ]) {
       expect(row?.textContent).toContain(text)
     }
-    expect(screen.getByText('Simulated')).not.toBeNull()
+    expect(within(row as HTMLElement).getByText('Simulated')).not.toBeNull()
   })
 
   it('filters by category', async () => {

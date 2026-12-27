@@ -1,4 +1,5 @@
 fastapi>=0.115,<1.0
 uvicorn>=0.34,<1.0
+httpx>=0.28,<1.0
 SQLAlchemy>=2.0,<3.0
 Alembic>=1.13,<2.0
