@@ -443,6 +443,81 @@ def test_confirmed_finding_reaches_every_output(
     assert exported["evidence_summary"] == finding["evidence_summary"]
 
 
+def test_simulated_xss_full_chain(api, no_network):  # noqa: F811
+    """End-to-end, API-driven: register -> run -> findings -> report -> export,
+    for the confirmed simulated reflected-XSS scenario. ``no_network`` makes any
+    real socket or urllib call fail, so the whole chain runs on the fake transport."""
+    api.use_runner(simulation_mode=True)
+
+    # 1. Target registration and assessment creation.
+    target_id, assessment_id = api.create(
+        "https://xss-confirmed.test/search", name="XSS full-chain"
+    )
+    assert target_id > 0
+
+    # 2. Assessment execution and completed status, in simulated mode.
+    started = api.start(assessment_id)
+    assert started["status"] == "completed"
+    assert started["execution_mode"] == "simulated"
+
+    report = api.report(assessment_id)
+    assert report["assessment_id"] == assessment_id
+    # 4. Simulated execution mode and disclaimer on the report itself.
+    assert report["execution_mode"] == "simulated"
+    assert report["mode_notice"].startswith("SIMULATED ASSESSMENT")
+
+    (finding,) = report["findings"]
+    # 3. WEB-XSS-001 finding and confirmed classification.
+    assert finding["rule_id"] == "WEB-XSS-001"
+    assert finding["category"] == "cross_site_scripting"
+    assert finding["classification"] == "confirmed"
+    assert finding["status"] == "confirmed_observation"
+    assert "in Simulated Response" in finding["title"]
+    assert "not from a real website" in finding["evidence_summary"]
+
+    # 5. Sentinel High severity (the tool's own rating, separate from CVSS).
+    assert finding["severity"] == "high"
+
+    # 6. CVSS 3.1 score 6.1, Medium rating, vector and scenario-based note.
+    cvss = finding["cvss"]
+    assert cvss["version"] == "3.1"
+    assert cvss["score"] == 6.1
+    assert cvss["rating"] == "Medium"
+    assert cvss["vector"] == "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+    assert finding["cvss_note"].startswith("Scenario-based estimate")
+
+    # 7. Finding persistence and dashboard aggregation, with execution mode.
+    (persisted,) = api.client.get(
+        f"/api/assessments/{assessment_id}/findings"
+    ).json()
+    assert persisted["rule_id"] == "WEB-XSS-001"
+    assert persisted["execution_mode"] == "simulated"
+
+    (listed,) = api.client.get("/api/findings").json()
+    assert listed["rule_id"] == "WEB-XSS-001"
+    assert listed["category"] == "cross_site_scripting"
+    assert listed["execution_mode"] == "simulated"
+
+    base = f"/api/assessments/{assessment_id}/report/export?format="
+    # 8. Markdown export contains the XSS finding and the simulation disclaimer.
+    markdown = api.client.get(base + "markdown").text
+    assert "Reflected Cross-Site Scripting in Simulated Response" in markdown
+    assert "SIMULATED ASSESSMENT" in markdown
+    assert "6.1 Medium" in markdown
+
+    # 9. JSON export contains the XSS finding and the simulation disclaimer.
+    exported = api.client.get(base + "json").json()
+    assert exported["execution_mode"] == "simulated"
+    assert exported["mode_notice"].startswith("SIMULATED ASSESSMENT")
+    (exported_finding,) = exported["findings"]
+    assert exported_finding["rule_id"] == "WEB-XSS-001"
+    assert exported_finding["cvss"]["score"] == 6.1
+
+    # 10. No external network activity: reaching here means the no_network guard
+    # (socket.getaddrinfo / create_connection / urllib.urlopen all raise) was
+    # never tripped, so every step ran on the fake, offline transport.
+
+
 def test_page_text_never_leaves_the_analyser(api, sessions, caplog):  # noqa: F811
     caplog.set_level(logging.DEBUG)
     texts = []
