@@ -67,7 +67,7 @@ const labRefusals = new Map([
   ],
   [
     'lab_busy',
-    'Another local lab assessment is running. Wait until it finishes, then start this one.',
+    'Another local lab assessment is running or still stopping. Wait a moment, then start this one again.',
   ],
 ])
 

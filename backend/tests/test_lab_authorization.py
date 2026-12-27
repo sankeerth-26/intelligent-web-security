@@ -291,6 +291,74 @@ def test_only_one_session_is_open_and_the_refused_approval_survives(registry, se
     assert registry.consume(second).assessment_id == second
 
 
+def test_closing_a_session_does_not_free_the_lab_while_its_run_is_active(
+    registry, sessions, clock
+):
+    first, _ = started(registry, sessions)
+    second = add(sessions)
+    session = registry.begin(first)
+    registry.revoke(first)
+    registry.approve(second)
+    with pytest.raises(LabApprovalError, match="still stopping"):
+        registry.consume(second)
+
+    # No amount of time frees the lab: only the end of the run does.
+    clock.advance(timedelta(days=1).total_seconds())
+    registry.approve(second)
+    with pytest.raises(LabApprovalError, match="still stopping"):
+        registry.consume(second)
+    registry.finish(session)
+    assert registry.consume(second).assessment_id == second
+
+
+@pytest.mark.parametrize("end", ["revoke", "expire"])
+def test_a_run_that_never_began_frees_the_lab_and_cannot_begin_later(
+    registry, sessions, clock, end
+):
+    first, _ = started(registry, sessions)
+    second = add(sessions)
+    if end == "revoke":
+        registry.revoke(first)
+    else:
+        clock.advance(SESSION_LIFETIME.total_seconds())
+    registry.approve(second)
+    registry.consume(second)
+    assert registry.begin(first) is None
+    assert registry.begin(second) is not None
+
+
+def test_a_run_begins_once_and_only_its_own_end_frees_the_lab(registry, sessions):
+    first, _ = started(registry, sessions)
+    old = registry.begin(first)
+    assert registry.begin(first) is None
+    registry.finish(old)
+    assert registry.begin(first) is None
+
+    second, _ = started(registry, sessions)
+    current = registry.begin(second)
+    registry.finish(old)  # A late, repeated report must not free the new run.
+    assert current.is_open
+    third = add(sessions)
+    registry.approve(third)
+    with pytest.raises(LabApprovalError, match="is running"):
+        registry.consume(third)
+
+
+def test_an_unconfirmed_connection_keeps_the_lab_busy(registry, sessions, clock):
+    first, _ = started(registry, sessions)
+    second = add(sessions)
+    session = registry.begin(first)
+    session.connection_open = True
+    registry.finish(session)
+    assert not session.is_open
+    clock.advance(timedelta(days=1).total_seconds())
+    registry.approve(second)
+    for _ in range(2):  # The refusal keeps the approval each time.
+        with pytest.raises(LabApprovalError, match="still stopping"):
+            registry.consume(second)
+    assert second in registry._approvals
+
+
 def test_a_new_registry_knows_no_earlier_approval(registry, sessions):
     """This is what a backend restart does."""
     assessment_id = add(sessions)

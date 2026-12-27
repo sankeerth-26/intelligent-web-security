@@ -14,6 +14,7 @@ import threading
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
@@ -38,6 +39,7 @@ from lab_support import (
     reply,
     version_reply,
 )
+from test_lab_transport import SlowWire
 
 SIMULATED_URL = "https://missing-headers.test/"
 
@@ -456,6 +458,139 @@ def test_only_one_lab_run_at_a_time(api):
     assert api.get(second).json()["status"] == "pending"
     api.lab.before_reply = lambda _request: None
     assert api.start(second).status_code == 200
+
+
+class HeldTransport(httpx.AsyncBaseTransport):
+    """Keep every request open until ``release`` is set, and count the open ones."""
+
+    def __init__(self, lab: LabApp) -> None:
+        self.lab = lab
+        self.sent = asyncio.Event()
+        self.release = asyncio.Event()
+        self.open = self.most_open = 0
+
+    async def handle_async_request(self, request):
+        self.open += 1
+        self.most_open = max(self.most_open, self.open)
+        self.sent.set()
+        try:
+            await self.release.wait()
+            return await self.lab.transport.handle_async_request(request)
+        finally:
+            self.open -= 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_a_stopped_run_keeps_the_lab_until_its_request_has_ended(api):
+    first, second = api.create(), api.create()
+    held = HeldTransport(api.lab)
+    api.runner = create_default_assessment_runner(
+        api.sessions, lab_target_origin=ORIGIN, lab_http_transport=held
+    )
+    api.approve(first)
+    api.approve(second)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8000"
+    ) as client:
+
+        async def post(assessment_id, action):
+            return await client.post(f"/api/assessments/{assessment_id}/{action}")
+
+        # This transport returns only after the background run has ended.
+        first_run = asyncio.create_task(post(first, "start"))
+        await asyncio.wait_for(held.sent.wait(), 5)
+        assert (await post(first, "fail")).status_code == 200
+
+        second_run = asyncio.create_task(post(second, "start"))
+        # Without the refusal, the second run would open its request here.
+        await asyncio.wait({second_run}, timeout=0.5)
+        most_open = held.most_open
+        held.release.set()
+        refused_start = await second_run
+        await first_run
+        assert most_open == 1
+        assert refused_start.status_code == 409
+        assert refused_start.json()["detail"]["code"] == "lab_busy"
+        assert api.get(second).json()["status"] == "pending"
+        assert api.lab.paths == [VERSION_PATH]
+
+        # The approval of the second assessment is still there.
+        assert (await post(second, "start")).status_code == 200
+    assert held.most_open == 1
+    assert api.lab.paths == [VERSION_PATH, VERSION_PATH, "/"]
+    stopped, completed = api.get(first).json(), api.get(second).json()
+    assert (stopped["status"], stopped["error_code"]) == ("failed", "cancelled")
+    assert completed["status"] == "completed"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+@pytest.mark.parametrize("close_error", [None, OSError("close failed")])
+async def test_a_run_cancelled_twice_frees_the_lab_only_after_closing(api, close_error):
+    wire = SlowWire("headers", close_error=close_error)
+    first, second = api.create(), api.create()
+    api.runner = create_default_assessment_runner(
+        api.sessions, lab_target_origin=ORIGIN, lab_http_transport=wire.transport()
+    )
+    api.approve(first)
+    api.approve(second)
+    registry = api.runner.lab_registry
+    registry.consume(first)
+    with api.sessions() as session:
+        session.get(Assessment, first).status = "running"
+        session.commit()
+    run = asyncio.create_task(api.runner.run_assessment(first))
+    await asyncio.wait_for(wire.reached.wait(), 5)
+    run.cancel()
+    await asyncio.sleep(0.01)
+    run.cancel()
+    while not run.done():
+        assert api.start(second).json()["detail"]["code"] == "lab_busy"
+        await asyncio.sleep(0)
+    assert api.get(first).json()["status"] != "completed"
+    if close_error is not None:
+        assert api.start(second).json()["detail"]["code"] == "lab_busy"
+        assert api.get(second).json()["status"] == "pending"
+        return
+    assert run.cancelled()
+    assert wire.open == 0
+    assert registry.consume(second).assessment_id == second
+
+
+def test_the_lab_is_free_after_every_kind_of_end(api, monkeypatch):
+    def crash(*_args):
+        raise RuntimeError("unexpected")
+
+    assert api.run()["status"] == "completed"
+    api.lab.replies[VERSION_PATH] = refused
+    assert api.run()["error_code"] == "lab_unreachable"
+    api.lab.replies[VERSION_PATH] = version_reply
+    with monkeypatch.context() as patch:
+        patch.setattr(api.runner, "_timeout_seconds", 0.05)
+        assert api.run()["outcome"] == "execution_timed_out"
+    with monkeypatch.context() as patch:
+        patch.setattr(api.runner, "_lab_pipeline", crash)
+        with pytest.raises(RuntimeError):
+            api.run()
+    assert api.run()["status"] == "completed"
+
+
+def test_the_lab_is_free_after_a_failed_start(api, monkeypatch):
+    first, second = api.create(), api.create()
+    api.approve(first)
+    api.approve(second)
+
+    def broken(**_kwargs):
+        raise HTTPException(status_code=500, detail="database is gone")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(main_module, "transition_assessment", broken)
+        assert api.start(first).status_code == 500
+    assert api.lab.requests == []
+    assert api.start(first).json()["detail"]["code"] == "approval_missing"
+    assert api.start(second).status_code == 200
+    assert api.get(second).json()["status"] == "completed"
 
 
 @pytest.mark.parametrize("origin", [None, "http://127.0.0.1:3999"])

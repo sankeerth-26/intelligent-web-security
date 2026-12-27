@@ -175,12 +175,17 @@ class AssessmentRunner:
 
     async def run_assessment(self, assessment_id: int) -> AssessmentExecutionOutcome:
         """Run an assessment through the security pipeline and persist results."""
+        lab = self.lab_registry
+        lab_session = lab.begin(assessment_id) if lab is not None else None
         try:
-            return await self._run_assessment(assessment_id)
+            return await self._run_assessment(assessment_id, lab_session)
         finally:
             # Whatever happened, no further lab request may follow.
-            if self.lab_registry is not None:
-                self.lab_registry.revoke(assessment_id)
+            if lab is not None:
+                lab.revoke(assessment_id)
+            # Frees the lab, unless a connection may still be open.
+            if lab_session is not None:
+                lab.finish(lab_session)
 
     def _lab_pipeline(
         self, session: Session, lab_session: LabAuthorizationSession
@@ -193,7 +198,9 @@ class AssessmentRunner:
         # DEFAULT_RULES only: the SQL injection and XSS rules read synthetic pages.
         return SecurityPipeline(executor, detector=VulnerabilityDetector(DEFAULT_RULES))
 
-    async def _run_assessment(self, assessment_id: int) -> AssessmentExecutionOutcome:
+    async def _run_assessment(
+        self, assessment_id: int, lab_session: LabAuthorizationSession | None
+    ) -> AssessmentExecutionOutcome:
         with self._session_factory() as session:
             assessment = session.get(Assessment, assessment_id)
             if assessment is None:
@@ -230,10 +237,7 @@ class AssessmentRunner:
                     findings_count=0,
                 )
 
-            lab_session: LabAuthorizationSession | None = None
             if assessment.execution_mode != ExecutionMode.SIMULATED:
-                if self.lab_registry is not None:
-                    lab_session = self.lab_registry.session_for(assessment_id)
                 if lab_session is None:
                     # Never continue with synthetic data instead.
                     assessment.status = "failed"

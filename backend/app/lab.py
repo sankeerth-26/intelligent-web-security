@@ -61,7 +61,7 @@ REFUSAL_MESSAGES = {
     LabRefusal.APPROVAL_MISSING: "Approve this local lab assessment before starting it",
     LabRefusal.APPROVAL_EXPIRED: "The approval has expired",
     LabRefusal.APPROVAL_USED: "This assessment was already started, so its approval is used",
-    LabRefusal.BUSY: "Another local lab assessment is running",
+    LabRefusal.BUSY: "Another local lab assessment is running or still stopping",
 }
 
 
@@ -156,6 +156,8 @@ class LabAuthorizationSession:
     _is_running: Callable[[], bool] = field(repr=False)
     _clock: Callable[[], datetime] = field(repr=False)
     request_count: int = 0
+    # True from before a request until its connection is known to be closed.
+    connection_open: bool = False
     revoked_at: datetime | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -201,7 +203,12 @@ class LabAuthorizationSession:
 
 
 class LabAuthorizationRegistry:
-    """Hold unused approvals and the one open session.
+    """Hold unused approvals and the one current session.
+
+    Closing a session forbids further requests at once, but one may still be open.
+    A run that has begun therefore keeps the lab until ``finish`` reports its end.
+    There is no time limit for that: if the end is never reported, or a connection
+    may still be open then, the lab stays busy until the backend restarts.
 
     It also serves as the approval store of ``AssessmentGrantProvider``, so a lab
     run passes the existing grant checks as well.
@@ -221,6 +228,7 @@ class LabAuthorizationRegistry:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._approvals: dict[int, LabApproval] = {}
         self._session: LabAuthorizationSession | None = None
+        self._run_active = False
         self._stopped = False
         self._lock = threading.Lock()
 
@@ -248,7 +256,9 @@ class LabAuthorizationRegistry:
     def consume(self, assessment_id: int) -> LabAuthorizationSession:
         """Use up the approval and open its session, or raise and change nothing."""
         with self._lock:
-            if self._session is not None and self._session.is_open:
+            # A closed session whose run never began is safe to replace, because
+            # ``begin`` refuses it from now on.
+            if self._run_active or (self._session is not None and self._session.is_open):
                 raise LabApprovalError(LabRefusal.BUSY)
             approval = self._approvals.pop(assessment_id, None)
             now = self._clock()
@@ -267,6 +277,31 @@ class LabAuthorizationRegistry:
             )
             return self._session
 
+    def begin(self, assessment_id: int) -> LabAuthorizationSession | None:
+        """Hand the open session to its run, once. Only ``finish`` frees the lab then."""
+        with self._lock:
+            session = self._session
+            if (
+                self._run_active
+                or session is None
+                or session.assessment_id != assessment_id
+                or not session.is_open
+            ):
+                return None
+            self._run_active = True
+            return session
+
+    def finish(self, session: LabAuthorizationSession) -> None:
+        """End the session of a finished run and free the lab.
+
+        The lab stays busy if the last connection is not known to be closed.
+        """
+        session.revoke()
+        with self._lock:
+            if self._session is session and not session.connection_open:
+                self._session = None
+                self._run_active = False
+
     def session_for(self, assessment_id: int) -> LabAuthorizationSession | None:
         with self._lock:
             session = self._session
@@ -275,7 +310,10 @@ class LabAuthorizationRegistry:
         return session if session.is_open else None
 
     def revoke(self, assessment_id: int) -> None:
-        """End the approval and the session of one assessment, if there are any."""
+        """End the approval and the session of one assessment, if there are any.
+
+        This does not free the lab while the run is active.
+        """
         with self._lock:
             self._approvals.pop(assessment_id, None)
             session = self._session

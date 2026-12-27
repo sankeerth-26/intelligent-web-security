@@ -407,6 +407,22 @@ describe('approval dialog', () => {
     expect(api.approveLabAssessment).toHaveBeenCalledTimes(1)
   })
 
+  it('says that the previous run may still be stopping', async () => {
+    const real = await vi.importActual<typeof import('./api')>('./api')
+    const body = JSON.stringify({ detail: { code: 'lab_busy', message: 'internal wording' } })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 409 })))
+    api.startAssessment.mockImplementation(real.startAssessment)
+    try {
+      await openDialog()
+      await approve()
+      fireEvent.click(button('Start assessment'))
+      expect((await screen.findByRole('alert')).textContent).toMatch(/running or still stopping/)
+      expect(button('Start assessment').disabled).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('ends after a reused approval and never starts by itself again', async () => {
     api.startAssessment.mockRejectedValue(refusal('approval_already_used'))
     await openDialog()

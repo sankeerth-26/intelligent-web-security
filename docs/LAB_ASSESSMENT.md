@@ -22,7 +22,7 @@ Nothing else is requested. The two paths are fixed in `backend/app/lab_profile.p
 | Starting without permission | Each run needs its own approval: five minutes, one use, in memory only. |
 | Another website approving a run | Approvals must be JSON, with a local `Host` and an allowed `Origin`. |
 | Continuing after a stop | A separate session is checked before every request. It ends on "Stop run", after 45 seconds, when the backend is asked to stop (Ctrl+C) and on restart. A request already sent may take up to 5 seconds to end. |
-| Too much traffic | At most 10 requests per run (two are used), one at a time, 5 seconds each, 30 seconds in total, 256 KB per reply, one lab run at a time. |
+| Too much traffic | At most 10 requests per run (two are used), one at a time, 5 seconds each, 30 seconds in total, 256 KB per reply, one lab run at a time. A stopped run keeps the lab until its last request has ended. |
 | Wrong application on the port | The version and the page title must match, or the run fails. |
 | Mixing real and simulated results | The server stores the mode when it creates the assessment. A failed lab run stays a failed lab run; it never uses synthetic data. |
 | Keeping sensitive content | Page text stays in memory during the request. Only the findings, mode, profile and application version are stored. |
@@ -69,6 +69,10 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 2. Select "Review and approve", compare the address and limits, tick the confirmation and approve.
 3. Select "Start assessment" within five minutes. "Stop run" ends a run early.
 
+If another run is active or still stopping, the start is refused as busy and the approval stays unused. Wait a moment and start again. The lab has no time limit for this, because freeing it early could allow two requests at once. It also stays busy if Sentinel cannot confirm that the last connection was closed. If it is still busy after a minute, restart the backend; this also ends all approvals.
+
+If ports 8000 and 5173 are in use, run the demonstration on 8010 and 5183: set `CORS_ALLOWED_ORIGINS` to `http://127.0.0.1:5183` for the backend and `VITE_API_BASE_URL` to `http://127.0.0.1:8010` for the dashboard, in those windows only.
+
 The same steps work through the API: `POST /api/assessments/{id}/lab-approval` with the body below, then `POST /api/assessments/{id}/start`.
 
 ```json
@@ -86,7 +90,7 @@ The Docker Compose stack does not support lab mode, because `127.0.0.1` inside i
 
 Migration `0004_execution_mode` adds `execution_mode`, `lab_profile` and `target_version` to `assessments`. Existing rows become `simulated`, which is correct because no other transport existed.
 
-The backend code now needs these columns. For an existing database: stop the backend, copy the database file, run `python -m alembic upgrade head`, then start the backend. The downgrade refuses to run while lab assessments exist, because they would lose their label.
+The backend code now needs these columns. For an existing database: stop the backend, copy the database file, run `python -m alembic upgrade head`, then start the backend. Do not start it before the upgrade: it starts and `/api/health/db` reports success, but the assessment pages fail. The downgrade refuses to run while lab assessments exist, because they would lose their label.
 
 ## Dashboard
 

@@ -276,3 +276,159 @@ def test_errors_and_objects_do_not_reveal_page_text():
     result = send(app.transport)
     assert result.body == PAGE
     assert "PAGE-TEXT" not in repr(result) and "nosniff" not in repr(result)
+
+
+# --- closing the connection --------------------------------------------------------
+
+
+class SlowWire(Wire):
+    """Holds a request in one phase and takes some time to close the connection."""
+
+    def __init__(self, phase="headers", answer=OK, close_error=None) -> None:
+        super().__init__(answer)
+        self.phase, self.close_error = phase, close_error
+        self.reached = asyncio.Event()
+        self.open = self.close_attempts = 0
+
+    def transport(self) -> httpx.AsyncHTTPTransport:
+        # Plain HTTP needs no certificates, and loading them takes half a second.
+        transport = httpx.AsyncHTTPTransport(verify=False, trust_env=False)
+        transport._pool = httpcore.AsyncConnectionPool(network_backend=self)
+        return transport
+
+    async def hold(self, phase) -> None:
+        if phase == self.phase:
+            self.reached.set()
+            await asyncio.sleep(60)
+
+    async def connect_tcp(self, host, port, **_kwargs):
+        await self.hold("connect")
+        if self.phase == "refused":
+            raise httpcore.ConnectError("refused")
+        self.open += 1
+        return SlowStream(self)
+
+
+class SlowStream(WireStream):
+    closed = False
+
+    async def read(self, max_bytes, timeout=None):
+        await self.wire.hold("headers")
+        if not self.rest:
+            await self.wire.hold("body")
+        return await super().read(max_bytes)
+
+    async def aclose(self):
+        if self.closed:
+            return
+        self.wire.close_attempts += 1
+        self.wire.reached.set()
+        await asyncio.sleep(0.03)
+        if self.wire.close_error is not None:
+            raise self.wire.close_error
+        self.closed = True
+        self.wire.open -= 1
+
+
+PARTIAL = b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nabc"
+
+
+async def outcome(wire, *, cancel=0, ticks=1, **kwargs):
+    """Send one request, cancel it as often as asked and return how it ended."""
+    session = new_session()
+    transport = LabHttpTransport(LAB, http_transport=wire.transport(), **kwargs)
+    task = asyncio.create_task(transport.send(session, JUICE_SHOP.page))
+    if cancel:
+        await wire.reached.wait()
+    for _ in range(cancel):
+        task.cancel()
+        for _ in range(ticks):
+            await asyncio.sleep(0)
+    await asyncio.wait({task})
+    # Read these at the very moment the request reports its end.
+    open_connections, unconfirmed = wire.open, session.connection_open
+    if task.cancelled():
+        return "cancelled", open_connections, unconfirmed
+    error = task.exception()
+    return getattr(error, "code", error), open_connections, unconfirmed
+
+
+@pytest.mark.parametrize("cancel", [1, 2, 3])
+@pytest.mark.parametrize("ticks", [1, 2, 3, 5, 8, 13])
+@pytest.mark.parametrize(
+    ("phase", "answer"), [("headers", OK), ("body", PARTIAL), ("closing", OK)]
+)
+def test_no_cancellation_interrupts_closing_the_connection(phase, answer, ticks, cancel):
+    async def run():
+        wire = SlowWire(phase, answer)
+        return await outcome(wire, cancel=cancel, ticks=ticks)
+
+    assert asyncio.run(run()) == ("cancelled", 0, False)
+
+
+@pytest.mark.parametrize(
+    ("phase", "answer", "expected"),
+    [
+        ("none", OK, None),
+        ("none", b"", "lab_unreachable"),
+        ("headers", OK, "lab_unreachable"),  # the time limit
+        ("body", PARTIAL, "lab_unreachable"),
+        ("refused", OK, "lab_unreachable"),
+    ],
+)
+def test_every_other_end_also_waits_for_the_connection(phase, answer, expected):
+    async def run():
+        return await outcome(SlowWire(phase, answer), request_timeout=0.5)
+
+    assert asyncio.run(run()) == (expected, 0, False)
+
+
+def test_a_time_limit_and_a_cancellation_together_do_not_interrupt_closing():
+    async def run():
+        wire = SlowWire("headers")
+
+        async def cancel_while_closing(task):
+            while not wire.close_attempts:
+                await asyncio.sleep(0)
+            task.cancel()
+
+        session = new_session()
+        transport = LabHttpTransport(
+            LAB, http_transport=wire.transport(), request_timeout=0.5
+        )
+        task = asyncio.create_task(transport.send(session, JUICE_SHOP.page))
+        await cancel_while_closing(task)
+        await asyncio.wait({task})
+        return task.cancelled(), wire.open, session.connection_open
+
+    assert asyncio.run(run()) == (True, 0, False)
+
+
+@pytest.mark.parametrize("cancel", [0, 1, 2])
+def test_a_failed_close_is_never_a_success_and_stays_unconfirmed(cancel):
+    async def run():
+        wire = SlowWire("closing", close_error=OSError("close failed"))
+        return await outcome(wire, cancel=cancel)
+
+    code, _, unconfirmed = asyncio.run(run())
+    # The close error may take the place of the cancellation. Both are failures.
+    assert code in (("cancelled", "lab_unreachable") if cancel else ("lab_unreachable",))
+    assert unconfirmed is True
+
+
+def test_an_unexpected_close_error_is_not_hidden():
+    error = RuntimeError("unexpected")
+
+    async def run():
+        return await outcome(SlowWire("none", close_error=error))
+
+    assert asyncio.run(run()) == (error, 1, True)
+
+
+def test_an_interrupted_connection_attempt_stays_unconfirmed():
+    """Nobody can tell whether the attempt had already opened a connection."""
+
+    async def run():
+        return await outcome(SlowWire("connect"), cancel=1)
+
+    assert asyncio.run(run()) == ("cancelled", 0, True)

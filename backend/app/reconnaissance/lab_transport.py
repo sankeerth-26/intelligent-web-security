@@ -8,10 +8,12 @@ is authorized by the session first. Page text never leaves this module.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 import logging
+from typing import Any
 
+import httpcore
 import httpx
 
 from app.execution.target import NormalizedTarget
@@ -40,6 +42,47 @@ class LabResponse:
     status_code: int
     headers: dict[str, str] = field(repr=False)
     body: bytes = field(repr=False)
+
+
+class _Connection:
+    """Follow the connection of one request through the trace events of httpcore."""
+
+    def __init__(self) -> None:
+        self.stream: httpcore.AsyncNetworkStream | None = None
+        self.attempt_unclear = False
+
+    async def trace(self, event: str, info: dict[str, Any]) -> None:
+        if event == "connection.connect_tcp.started":
+            self.attempt_unclear = True
+        elif event == "connection.connect_tcp.complete":
+            self.stream = info["return_value"]
+            self.attempt_unclear = False
+        elif event == "connection.connect_tcp.failed":
+            # A refused attempt opened nothing. After an interrupted one, nobody
+            # can tell.
+            self.attempt_unclear = not isinstance(
+                info["exception"], httpcore.ConnectError
+            )
+
+
+async def _uninterrupted(cleanup: Coroutine[Any, Any, None]) -> None:
+    """Wait until ``cleanup`` has ended, however often this task is cancelled.
+
+    A cancellation is reported afterwards. An error of the cleanup is raised too,
+    unless the task was cancelled.
+    """
+    task = asyncio.create_task(cleanup)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        if not task.cancelled():
+            task.exception()  # Mark it as seen. The session still shows the failure.
+        raise asyncio.CancelledError
+    task.result()
 
 
 class LabHttpTransport:
@@ -85,47 +128,81 @@ class LabHttpTransport:
     ) -> LabResponse:
         # A new client for each request keeps no cookies and no connection.
         # trust_env=False ignores proxy variables and .netrc credentials.
-        async with httpx.AsyncClient(
+        client = httpx.AsyncClient(
             transport=self._http_transport or httpx.AsyncHTTPTransport(
                 retries=0, trust_env=False
             ),
             trust_env=False,
             follow_redirects=False,
             timeout=self._request_timeout,
-        ) as client:
-            async with client.stream(
-                "GET",
-                self._origin.url + request.path,
-                headers={
-                    "accept": request.accept,
-                    "accept-encoding": "identity",
-                    "connection": "close",
-                    "user-agent": USER_AGENT,
-                },
-            ) as response:
-                self._check_peer(response)
-                if response.headers.get("content-encoding", "identity") != "identity":
-                    raise ReconnaissanceTransportError(
-                        ReconErrorCode.INVALID_RESPONSE_METADATA
-                    )
-                body = bytearray()
-                async for chunk in response.aiter_raw():
-                    session.check()
-                    if len(body) + len(chunk) > max_response_bytes:
-                        raise ReconnaissanceTransportError(
-                            ReconErrorCode.RESPONSE_TOO_LARGE
-                        )
-                    body += chunk
-                return LabResponse(
-                    status_code=response.status_code,
-                    # Set-Cookie and every other header are dropped here.
-                    headers={
-                        name: value
-                        for name, value in response.headers.items()
-                        if name in ALLOWED_METADATA_HEADERS
-                    },
-                    body=bytes(body),
+        )
+        connection = _Connection()
+        session.connection_open = True
+        try:
+            return await self._exchange(
+                client, connection, session, request, max_response_bytes
+            )
+        finally:
+            await _uninterrupted(self._close(client, connection, session))
+
+    @staticmethod
+    async def _close(
+        client: httpx.AsyncClient,
+        connection: _Connection,
+        session: LabAuthorizationSession,
+    ) -> None:
+        """Close everything. Only a complete success marks the connection as closed."""
+        try:
+            await client.aclose()
+        finally:
+            # httpx forgets a connection when its own closing was interrupted, so
+            # close it here as well. Closing twice is harmless.
+            if connection.stream is not None:
+                await connection.stream.aclose()
+        session.connection_open = connection.attempt_unclear
+
+    async def _exchange(
+        self,
+        client: httpx.AsyncClient,
+        connection: _Connection,
+        session: LabAuthorizationSession,
+        request: ProfileRequest,
+        max_response_bytes: int,
+    ) -> LabResponse:
+        async with client.stream(
+            "GET",
+            self._origin.url + request.path,
+            headers={
+                "accept": request.accept,
+                "accept-encoding": "identity",
+                "connection": "close",
+                "user-agent": USER_AGENT,
+            },
+            extensions={"trace": connection.trace},
+        ) as response:
+            self._check_peer(response)
+            if response.headers.get("content-encoding", "identity") != "identity":
+                raise ReconnaissanceTransportError(
+                    ReconErrorCode.INVALID_RESPONSE_METADATA
                 )
+            body = bytearray()
+            async for chunk in response.aiter_raw():
+                session.check()
+                if len(body) + len(chunk) > max_response_bytes:
+                    raise ReconnaissanceTransportError(
+                        ReconErrorCode.RESPONSE_TOO_LARGE
+                    )
+                body += chunk
+            return LabResponse(
+                status_code=response.status_code,
+                # Set-Cookie and every other header are dropped here.
+                headers={
+                    name: value
+                    for name, value in response.headers.items()
+                    if name in ALLOWED_METADATA_HEADERS
+                },
+                body=bytes(body),
+            )
 
     def _check_peer(self, response: httpx.Response) -> None:
         """Refuse a reply unless it came from the configured address and port."""
