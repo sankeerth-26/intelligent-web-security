@@ -630,10 +630,10 @@ def test_distinct_target_paths_produce_distinct_finding_ids() -> None:
 
 
 def test_reconnaissance_result_conversion_sets_headers_to_none() -> None:
-    """Document and verify that conversion from ReconnaissanceResult produces headers=None.
+    """Without collected header values, conversion produces headers=None.
 
-    This explicitly tests the architecture limitation where ReconnaissanceResult
-    only stores presence metadata and does not carry raw HTTP headers.
+    Presence markers alone cannot show whether a header is effective, so the
+    header rules must report insufficient evidence rather than guess.
     """
     now = datetime.now(timezone.utc)
     recon = ReconnaissanceResult(

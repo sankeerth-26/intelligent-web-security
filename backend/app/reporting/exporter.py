@@ -11,9 +11,33 @@ from typing import Any
 from .contracts import (
     HUMAN_VERIFICATION_ADVISORY,
     AssessmentReport,
+    FindingClassification,
     OverallRiskLevel,
     SeverityLevel,
+    checks_were_evaluated,
+    unevaluated_cause,
 )
+
+# Failures with a specific cause. Any other error code is a general failure.
+_FAILURE_LABELS: dict[str | None, tuple[str, str]] = {
+    None: (
+        "Marked as Failed",
+        "This assessment was marked as failed before it recorded a result.",
+    ),
+    "authorization_denied": (
+        "Authorization Denied",
+        "No valid approval covers this target, so nothing was assessed",
+    ),
+    "scope_denied": (
+        "Outside Approved Scope",
+        "The target URL is outside the approved scope, so nothing was assessed",
+    ),
+    "interrupted": (
+        "Assessment Interrupted",
+        "The backend stopped before this assessment finished",
+    ),
+}
+_GENERAL_FAILURE = ("Assessment Failed", "This assessment terminated with an error")
 
 
 def _sanitize_single_line(text: Any) -> str:
@@ -88,7 +112,13 @@ def _escape_md_block_text(text: Any) -> str:
         elif stripped in ("---", "==="):
             line = f"{leading_ws}\\{stripped}"
         elif re.match(r"^\d+([.)])\s+", stripped):
-            line = f"{leading_ws}{re.sub(r'^(\d+)([.)])(\s+)', r'\1\\\2\3', stripped)}"
+            numbered_line = re.sub(
+                r"^(\d+)([.)])(\s+)",
+                r"\1\\\2\3",
+                stripped,
+            )
+            line = leading_ws + numbered_line
+
         lines.append(line)
     return "\n".join(lines)
 
@@ -128,6 +158,8 @@ class ReportExporter:
         # Document Header
         lines.append("# Security Assessment Report")
         lines.append("")
+        lines.append(f"> **{_escape_md_inline(report.simulation_notice)}**")
+        lines.append("")
         lines.append(f"> **SAFETY ADVISORY NOTICE**")
         lines.append(f"> {_escape_md_block_text(report.advisory_notice)}")
         lines.append("")
@@ -151,6 +183,7 @@ class ReportExporter:
         lines.append(f"| **Assessment ID** | {_escape_md_table_cell(report.assessment_id, as_code=True)} |")
         lines.append(f"| **Target Name** | {_escape_md_table_cell(report.target_name, as_code=True)} |")
         lines.append(f"| **Target URL** | {_escape_md_table_cell(report.target_base_url, as_code=True)} |")
+        lines.append(f"| **Execution Mode** | {_escape_md_table_cell(report.execution_mode, as_code=True)} |")
         lines.append(f"| **Execution Status** | {_escape_md_table_cell(report.status, as_code=True)} |")
         lines.append(f"| **Outcome** | {_escape_md_table_cell(report.outcome or 'none', as_code=True)} |")
         if report.error_code:
@@ -163,10 +196,23 @@ class ReportExporter:
             lines.append("## Execution Failure Diagnostics")
             lines.append("")
             lines.append("> [!WARNING]")
-            err_code_fmt = _format_inline_code(report.error_code or 'unknown_error')
-            lines.append(f"> **Assessment Interrupted**: This assessment terminated with an error ({err_code_fmt}).")
+            label, cause = _FAILURE_LABELS.get(report.error_code or None, _GENERAL_FAILURE)
+            if report.error_code:
+                cause = f"{cause} ({_format_inline_code(report.error_code)})."
+            lines.append(f"> **{label}**: {cause}")
             lines.append("> Automated security observations could not be reliably collected or evaluated.")
             lines.append(f"> Overall risk is conservatively classified as **{report.summary.overall_risk.upper()}**.")
+            lines.append("")
+
+        checks_missing = report.status == "completed" and not checks_were_evaluated(
+            report.status, report.outcome
+        )
+        if checks_missing:
+            lines.append("## No Security Checks Evaluated")
+            lines.append("")
+            lines.append("> [!WARNING]")
+            lines.append(f"> {unevaluated_cause(report.outcome)}")
+            lines.append("> Do not read it as a clean assessment.")
             lines.append("")
 
         # Executive Risk Summary
@@ -177,7 +223,16 @@ class ReportExporter:
         lines.append("")
 
         # Severity Breakdown Table
-        lines.append("### Finding Severity Breakdown")
+        lines.append("### Finding Classification")
+        lines.append("")
+        lines.append("| Classification | Count |")
+        lines.append("| :--- | :--- |")
+        lines.append(f"| Confirmed | {report.summary.confirmed_findings} |")
+        lines.append(f"| Potential (needs review) | {report.summary.potential_findings} |")
+        lines.append(f"| Inconclusive (not a finding of weakness) | {report.summary.inconclusive_findings} |")
+        lines.append(f"| **Total Recorded** | **{report.summary.total_findings}** |")
+        lines.append("")
+        lines.append("### Confirmed Finding Severity Breakdown")
         lines.append("")
         lines.append("| Severity Level | Count |")
         lines.append("| :--- | :--- |")
@@ -186,14 +241,16 @@ class ReportExporter:
         lines.append(f"| Medium | {report.summary.severity_counts.get('medium', 0)} |")
         lines.append(f"| Low | {report.summary.severity_counts.get('low', 0)} |")
         lines.append(f"| Informational | {report.summary.severity_counts.get('informational', 0)} |")
-        lines.append(f"| **Total Findings** | **{report.summary.total_findings}** |")
+        lines.append(f"| **Total Confirmed** | **{report.summary.confirmed_findings}** |")
         lines.append("")
 
         # Findings Section
-        lines.append(f"## Identified Vulnerability Findings ({len(report.findings)})")
+        lines.append(f"## Recorded Findings and Checks ({len(report.findings)})")
         lines.append("")
         if not report.findings:
-            if report.status == "completed":
+            if checks_missing:
+                lines.append("*No security checks were evaluated, so there are no results to report.*")
+            elif report.status == "completed":
                 lines.append("*No vulnerability findings were detected for evaluated rules during this assessment.*")
             else:
                 lines.append("*No findings were recorded due to incomplete assessment execution.*")
@@ -205,12 +262,20 @@ class ReportExporter:
                 lines.append(f"- **Finding ID**: {_format_inline_code(finding.finding_id)}")
                 lines.append(f"- **Rule ID**: {_format_inline_code(finding.rule_id)}")
                 lines.append(f"- **Category**: {_format_inline_code(finding.category)}")
-                lines.append(f"- **Severity**: {_format_inline_code(finding.severity)}")
+                lines.append(f"- **Classification**: {_format_inline_code(finding.classification)}")
+                if finding.classification == FindingClassification.INCONCLUSIVE:
+                    lines.append("- **Severity**: not rated, because the check was inconclusive")
+                else:
+                    lines.append(f"- **Severity**: {_format_inline_code(finding.severity)}")
                 lines.append(f"- **Confidence**: {_format_inline_code(finding.confidence)}")
                 lines.append(f"- **Affected Component**: {_format_inline_code(finding.affected_component)}")
                 lines.append(f"- **Target Path**: {_format_inline_code(finding.target_path)}")
                 lines.append(f"- **Observation Status**: {_format_inline_code(finding.status)}")
                 lines.append("")
+
+                if finding.evidence_summary:
+                    lines.append(f"**Evidence Summary:** {_escape_md_block_text(finding.evidence_summary)}")
+                    lines.append("")
 
                 if finding.evidence:
                     lines.append("**Technical Evidence:**")
@@ -218,6 +283,9 @@ class ReportExporter:
                     evidence_str = json.dumps(finding.evidence, indent=2) if isinstance(finding.evidence, dict) else str(finding.evidence)
                     lines.append(_fence_code(evidence_str, "json"))
                     lines.append("")
+
+                if finding.classification == FindingClassification.INCONCLUSIVE:
+                    continue
 
                 rem_title = _escape_md_inline(finding.remediation.title)
                 lines.append(f"**Remediation Action ({rem_title}):**")
@@ -275,7 +343,7 @@ class ReportExporter:
                 return val.value
             if isinstance(val, dict):
                 return {k: _serialize_value(v) for k, v in val.items()}
-            if isinstance(val, list):
+            if isinstance(val, (list, tuple)):
                 return [_serialize_value(v) for v in val]
             if hasattr(val, "__dataclass_fields__"):
                 return {k: _serialize_value(v) for k, v in asdict(val).items()}

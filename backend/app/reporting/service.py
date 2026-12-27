@@ -11,15 +11,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Assessment, TargetApplication, VulnerabilityFindingRecord, utc_now
+from app.url_privacy import mask_path, redact_url
 from .contracts import (
     HUMAN_VERIFICATION_ADVISORY,
     AssessmentReport,
+    FindingClassification,
     OverallRiskLevel,
     RemediationGuidance,
     ReportFinding,
     ReportSummary,
     SeverityLevel,
+    checks_were_evaluated,
+    unevaluated_cause,
 )
+from .evidence import describe_evidence
 from .remediation import get_remediation_guidance
 
 
@@ -41,9 +46,9 @@ _RULE_SEVERITY_MAP: dict[str, SeverityLevel] = {
     "WEB-HEADER-004": SeverityLevel.MEDIUM,
     "WEB-HEADER-003": SeverityLevel.MEDIUM,
     "WEB-HEADER-001": SeverityLevel.LOW,
+    "WEB-SQLI-001": SeverityLevel.CRITICAL,
+    "WEB-XSS-001": SeverityLevel.HIGH,
 }
-
-_VALID_COMPLETED_OUTCOMES = frozenset({"findings_detected", "analysis_complete"})
 
 
 def rule_to_severity(rule_id: str) -> SeverityLevel:
@@ -64,10 +69,19 @@ def calculate_overall_risk(
     - Unexpected statuses, unrecognized outcomes, failed, pending, running, or insufficiently
       assessed cases must ALWAYS produce UNKNOWN, never NONE or LOW.
     - Completed targets with zero findings evaluate to NONE (with an explicit non-misleading disclaimer).
-    - Targets with findings evaluate to the highest finding severity.
+    - Confirmed findings evaluate to the highest confirmed severity.
+    - Potential or inconclusive findings alone evaluate to UNKNOWN: they are
+      neither proof of a weakness nor proof of its absence. Next to confirmed
+      findings they are named in the description.
     """
     # Strict gate: status must be exactly 'completed' and outcome must be a recognized valid completed outcome
-    if status != "completed" or outcome not in _VALID_COMPLETED_OUTCOMES:
+    if not checks_were_evaluated(status, outcome):
+        if status == "completed" and not findings:
+            return (
+                OverallRiskLevel.UNKNOWN,
+                f"{unevaluated_cause(outcome)} No security checks were evaluated. The absence "
+                "of findings is not a clean result; security risk could not be determined.",
+            )
         return (
             OverallRiskLevel.UNKNOWN,
             "Assessment did not complete successfully with a recognized outcome; "
@@ -82,7 +96,24 @@ def calculate_overall_risk(
             "or guarantee the target is completely secure against un-evaluated attack vectors.",
         )
 
-    severities = {f.severity for f in findings}
+    confirmed = [
+        f for f in findings if f.classification == FindingClassification.CONFIRMED
+    ]
+    if not confirmed:
+        return (
+            OverallRiskLevel.UNKNOWN,
+            "No weakness was confirmed, but some checks were inconclusive or need "
+            "manual review; security risk could not be reliably determined.",
+        )
+
+    # Unresolved checks can only raise the risk, so they must not be hidden.
+    unresolved = len(confirmed) < len(findings)
+    note = (
+        " Other checks were inconclusive or need manual review, so the risk may be higher."
+        if unresolved
+        else ""
+    )
+    severities = {f.severity for f in confirmed}
     if SeverityLevel.CRITICAL in severities:
         return (
             OverallRiskLevel.CRITICAL,
@@ -91,17 +122,23 @@ def calculate_overall_risk(
     if SeverityLevel.HIGH in severities:
         return (
             OverallRiskLevel.HIGH,
-            "High-priority security vulnerabilities were detected that should be addressed promptly.",
+            "High-priority security vulnerabilities were detected that should be addressed promptly." + note,
         )
     if SeverityLevel.MEDIUM in severities:
         return (
             OverallRiskLevel.MEDIUM,
-            "Medium-severity security vulnerabilities were detected that warrant scheduled remediation.",
+            "Medium-severity security vulnerabilities were detected that warrant scheduled remediation." + note,
         )
     if SeverityLevel.LOW in severities:
         return (
             OverallRiskLevel.LOW,
-            "Low-severity defense-in-depth observations were identified.",
+            "Low-severity defense-in-depth observations were identified." + note,
+        )
+
+    if unresolved:
+        return (
+            OverallRiskLevel.UNKNOWN,
+            "Only informational observations were confirmed." + note,
         )
 
     return (
@@ -149,7 +186,9 @@ class ReportingService:
 
         target = self._session.get(TargetApplication, assessment.target_application_id)
         target_name = target.name if target is not None else "Unknown Target"
-        target_base_url = target.base_url if target is not None else "Unknown URL"
+        target_base_url = (
+            redact_url(target.base_url) if target is not None else "Unknown URL"
+        )
 
         finding_records = list(
             self._session.scalars(
@@ -189,10 +228,6 @@ class ReportingService:
             else:
                 severity = rule_to_severity(rec.rule_id)
 
-            # Update severity counts
-            sev_key = severity.value
-            severity_counts[sev_key] = severity_counts.get(sev_key, 0) + 1
-
             # Update category counts
             cat_key = rec.category or "general"
             category_counts[cat_key] = category_counts.get(cat_key, 0) + 1
@@ -208,13 +243,23 @@ class ReportingService:
                 category=rec.category,
                 severity=severity,
                 confidence=rec.confidence,
-                affected_component=rec.affected_component,
-                target_path=rec.target_path,
+                affected_component=redact_url(rec.affected_component),
+                target_path=mask_path(rec.target_path),
                 status=rec.status,
                 evidence=parsed_evidence,
                 remediation=guidance,
+                created_at=rec.created_at,
+                evidence_summary=describe_evidence(parsed_evidence),
             )
             report_findings.append(finding_entry)
+
+            # Only confirmed findings count towards severity
+            if finding_entry.classification == FindingClassification.CONFIRMED:
+                severity_counts[severity.value] += 1
+
+            # An inconclusive check is no reason to recommend a change
+            if finding_entry.classification == FindingClassification.INCONCLUSIVE:
+                continue
 
             # Collect unique recommendations
             if guidance.reference not in recommendations_by_ref:
@@ -230,12 +275,18 @@ class ReportingService:
             assessment.status, assessment.outcome, report_findings
         )
 
+        def count(classification: FindingClassification) -> int:
+            return sum(f.classification == classification for f in report_findings)
+
         summary = ReportSummary(
             overall_risk=overall_risk,
             risk_description=risk_description,
             total_findings=len(report_findings),
             severity_counts=severity_counts,
             category_counts=category_counts,
+            confirmed_findings=count(FindingClassification.CONFIRMED),
+            potential_findings=count(FindingClassification.POTENTIAL),
+            inconclusive_findings=count(FindingClassification.INCONCLUSIVE),
         )
 
         # Unique report ID incorporating microsecond timestamp and unique suffix

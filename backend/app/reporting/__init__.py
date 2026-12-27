@@ -3,12 +3,15 @@
 from .contracts import (
     HUMAN_VERIFICATION_ADVISORY,
     AssessmentReport,
+    FindingClassification,
     OverallRiskLevel,
     RemediationGuidance,
     ReportFinding,
     ReportSummary,
     SeverityLevel,
+    classify_finding_status,
 )
+from .evidence import describe_evidence
 from .exporter import ReportExporter
 from .remediation import get_remediation_guidance
 from .service import (
@@ -25,6 +28,7 @@ __all__ = [
     "AssessmentInProgressError",
     "AssessmentNotFoundError",
     "AssessmentReport",
+    "FindingClassification",
     "HUMAN_VERIFICATION_ADVISORY",
     "OverallRiskLevel",
     "RemediationGuidance",
@@ -35,6 +39,8 @@ __all__ = [
     "ReportingService",
     "SeverityLevel",
     "calculate_overall_risk",
+    "classify_finding_status",
+    "describe_evidence",
     "get_remediation_guidance",
     "parse_and_validate_evidence",
     "rule_to_severity",

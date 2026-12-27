@@ -112,6 +112,8 @@ All 30 deterministic fixtures were evaluated against their target rules in `back
 > [!IMPORTANT]
 > **Controlled Fixtures vs. Reconnaissance Pipeline Boundary**
 >
+> **Update:** Points 2 to 4 describe Stage 7A. `ReconnaissanceResult` now also carries the values of the four evaluated headers in memory for one analysis, so the header rules can reach a result. The values come only from `FakeReconnaissanceTransport` and are never stored. Without them, points 3 and 4 still apply.
+>
 > In the current system architecture:
 > 1. `VulnerabilityEvidence.from_reconnaissance_result()` constructs an evidence instance from a `ReconnaissanceResult`.
 > 2. `ReconnaissanceResult` only retains security metadata presence markers (e.g., `{"content_type": "present"}`) and does **not** carry raw HTTP response header mappings.
@@ -132,6 +134,8 @@ All 30 deterministic fixtures were evaluated against their target rules in `back
 
 ## 5. Test Suite Verification Summary
 
+These are the results recorded for Stage 7A on 2026-11-24. The suites have grown since then; run the commands in the README for current counts.
+
 ```text
 Focused Detection Suites:
   backend/tests/test_vulnerability_detection.py:     53 passed
@@ -146,3 +150,26 @@ Frontend Verification:
   TypeScript compilation:                            0 errors
   Production Vite build:                             0 errors, 3 assets built
 ```
+
+---
+
+## Addendum: Simulated SQL Injection and XSS Checks
+
+These two rules are not part of the 30-case matrix above. They run only in simulation mode, on hand-written pages for reserved `.test` hosts. The results show that the rules follow their definition; they do not measure accuracy on real websites.
+
+| Rule | Confirmed | Potential | No finding | Inconclusive |
+| :--- | :--- | :--- | :--- | :--- |
+| `WEB-SQLI-001` | Database error and a true/false difference | Only one of the two | Input has no influence | Unstable normal page, unclear difference (such as a page that only a quote changes) or missing pages |
+| `WEB-XSS-001` | Marker unescaped as markup, in a tag or in a script | Marker in a comment, link address, text field or other unclear place, or in SVG, XML or an unknown content type | Marker encoded or absent, or the response is JSON, CSS, CSV or plain text | Marker already in the normal page, or missing pages |
+
+Known limits of these rules:
+
+- **Possible false positives (XSS):** an unescaped marker inside any `<script>` counts as confirmed, also in a JavaScript comment or in a data block such as `type="application/json"`, where it may not run. The same applies to a script inside a text field and to text after `<plaintext>`.
+- **Possible false negatives (XSS):** an encoded marker in `style`, `data`, `xlink:href` or a `data-*` attribute counts as safe.
+- **Possible false negatives (SQL injection):** only error messages of MySQL/MariaDB, PostgreSQL, SQLite, SQL Server and Oracle are recognized. If all three test inputs return the same page, even an error page, the result is "no finding".
+
+None of the example hosts depends on these cases.
+
+Not covered: time-based, second-order and out-of-band SQL injection; stored and DOM-based XSS.
+
+Tests: `backend/tests/test_simulated_injection.py`.

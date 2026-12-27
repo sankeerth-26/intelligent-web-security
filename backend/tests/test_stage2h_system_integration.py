@@ -168,12 +168,12 @@ def test_export_markdown_structure_and_completeness(system_db):
         # 3. Risk summary and metrics table
         assert "## Executive Risk Summary" in md
         assert "**HIGH**" in md
-        assert "### Finding Severity Breakdown" in md
+        assert "### Confirmed Finding Severity Breakdown" in md
         assert "| High | 1 |" in md
-        assert "| **Total Findings** | **1** |" in md
+        assert "| **Total Confirmed** | **1** |" in md
 
         # 4. Detailed findings
-        assert "## Identified Vulnerability Findings (1)" in md
+        assert "## Recorded Findings and Checks (1)" in md
         assert "Transport Layer Security Missing HSTS" in md
         assert "`WEB-TRANSPORT-001`" in md
         assert "```json" in md
@@ -296,7 +296,8 @@ def test_export_markdown_failed_assessment_diagnostics(system_db):
         assert "## Execution Failure Diagnostics" in md
         assert "`authorization_denied`" in md
         assert "**UNKNOWN**" in md
-        assert "Assessment Interrupted" in md
+        assert "**Authorization Denied**" in md
+        assert "Assessment Interrupted" not in md
         assert "*No findings were recorded due to incomplete assessment execution.*" in md
 
 
@@ -1154,7 +1155,7 @@ def test_e2e_full_lifecycle_zero_findings(system_client):
             },
             bytes_received=256,
         ),
-        detector=VulnerabilityDetector(rules=[]),
+        detector=VulnerabilityDetector(),
     )
     runner = AssessmentRunner(
         session_factory=session_factory,

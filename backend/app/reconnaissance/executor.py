@@ -19,9 +19,11 @@ from app.execution.contracts import (
     TrustedAuthorizationContext,
 )
 from app.execution.runner import DEFAULT_MAX_TIMEOUT_SECONDS, ExecutionRunner
+from app.simulated_probes import ProbeEvidence, analyse_fixture
 
 from .contracts import (
     ALLOWED_METADATA_HEADERS,
+    EVALUATED_SECURITY_HEADERS,
     SCHEMA_VERSION,
     ReconErrorCode,
     ReconnaissancePolicyError,
@@ -34,7 +36,11 @@ from .contracts import (
     TransportResponse,
 )
 from .policy import AuthorizationPolicy, DestinationSafetyPolicy
-from .transport import AddressResolver, ReconnaissanceTransport
+from .transport import (
+    AddressResolver,
+    FakeReconnaissanceTransport,
+    ReconnaissanceTransport,
+)
 
 
 _RESULT_KEYS = frozenset(
@@ -55,6 +61,8 @@ class _Stage2AReconExecutor:
         self._limits = limits
         self._budget = RequestBudget(limits.max_requests)
         self.failure_code: ReconErrorCode | None = None
+        self.header_evidence: dict[str, str] | None = None
+        self.probe_evidence: ProbeEvidence | None = None
 
     @property
     def request_count(self) -> int:
@@ -77,7 +85,21 @@ class _Stage2AReconExecutor:
                 context.target,
                 max_response_bytes=self._limits.max_response_bytes,
             )
-            return _response_to_output(response, self._limits, self._budget.request_count)
+            output = _response_to_output(
+                response, self._limits, self._budget.request_count
+            )
+            self.header_evidence = {
+                name: value
+                for name, value in response.headers.items()
+                if name in EVALUATED_SECURITY_HEADERS
+            }
+            # Only the fake transport can supply page text, so no other transport
+            # can ever feed the SQL injection and XSS rules.
+            if isinstance(self._transport, FakeReconnaissanceTransport):
+                fixture = self._transport.get_probe_fixture(context.target)
+                if fixture is not None:
+                    self.probe_evidence = analyse_fixture(fixture)
+            return output
         except ReconnaissanceTransportError as exc:
             self.failure_code = exc.code
             raise ExecutionFailure() from None
@@ -114,7 +136,7 @@ def _response_to_output(
     for name in response.headers:
         if name not in ALLOWED_METADATA_HEADERS:
             raise ReconnaissancePolicyError(ReconErrorCode.INVALID_RESPONSE_METADATA)
-        # Store presence only, never untrusted header values.
+        # The execution record stores presence only, never untrusted values.
         headers[name.replace("-", "_")] = "present"
     warnings = (
         (ReconnaissanceWarningCode.HTTP_ERROR_STATUS.value,)
@@ -143,6 +165,8 @@ def _result_from_execution(
     *,
     failure_code: ReconErrorCode | None = None,
     request_count: int,
+    header_evidence: dict[str, str] | None = None,
+    probe_evidence: ProbeEvidence | None = None,
 ) -> ReconnaissanceResult:
     data = execution.data
     status_code = data.get("status_code")
@@ -171,6 +195,14 @@ def _result_from_execution(
         started_at=execution.started_at,
         finished_at=execution.finished_at,
         duration_ms=execution.duration_ms,
+        header_evidence=(
+            header_evidence
+            if execution.status == ExecutionStatus.COMPLETED
+            else None
+        ),
+        probe_evidence=(
+            probe_evidence if execution.status == ExecutionStatus.COMPLETED else None
+        ),
     )
 
 
@@ -294,4 +326,6 @@ class ReconnaissanceExecutor:
             execution,
             failure_code=adapter.failure_code,
             request_count=adapter.request_count,
+            header_evidence=adapter.header_evidence,
+            probe_evidence=adapter.probe_evidence,
         )

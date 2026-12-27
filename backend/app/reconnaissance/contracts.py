@@ -14,6 +14,7 @@ from uuid import UUID
 from app.authorization.contracts import DerivedAssessmentGrant
 from app.execution.contracts import ExecutionStatus
 from app.execution.target import NormalizedTarget
+from app.simulated_probes import ProbeEvidence
 
 
 SCHEMA_VERSION = "1"
@@ -32,6 +33,17 @@ ALLOWED_METADATA_HEADERS = frozenset(
         "permissions-policy",
         "referrer-policy",
         "server",
+        "strict-transport-security",
+        "x-content-type-options",
+        "x-frame-options",
+    }
+)
+
+# Header values the detection rules evaluate. They are held in memory for one
+# analysis only and are never persisted, logged, or returned by the API.
+EVALUATED_SECURITY_HEADERS = frozenset(
+    {
+        "content-security-policy",
         "strict-transport-security",
         "x-content-type-options",
         "x-frame-options",
@@ -228,8 +240,31 @@ class ReconnaissanceResult:
     started_at: datetime
     finished_at: datetime
     duration_ms: int
+    # None means header values were not collected. An empty mapping means they
+    # were collected and none of the evaluated headers was present.
+    header_evidence: Mapping[str, str] | None = field(
+        default=None, repr=False, compare=False
+    )
+    # Signals from synthetic page text. None means no page text was provided.
+    probe_evidence: ProbeEvidence | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
+        if self.header_evidence is not None:
+            evidence = dict(self.header_evidence)
+            if any(
+                name not in EVALUATED_SECURITY_HEADERS
+                or type(value) is not str
+                or len(value) > 2048
+                for name, value in evidence.items()
+            ):
+                raise ValueError("Reconnaissance header evidence is invalid.")
+            object.__setattr__(self, "header_evidence", MappingProxyType(evidence))
+        if self.probe_evidence is not None and not isinstance(
+            self.probe_evidence, ProbeEvidence
+        ):
+            raise ValueError("Reconnaissance probe evidence is invalid.")
         if self.schema_version != SCHEMA_VERSION:
             raise ValueError("Unsupported reconnaissance result schema version.")
         if self.target_scheme not in {"http", "https"} or not self.target_hostname:

@@ -1,0 +1,140 @@
+import type { ReactNode } from 'react'
+import type {
+  AssessmentStatus,
+  FindingClassification,
+  OverallRiskLevel,
+  SeverityLevel,
+} from './api'
+import { classificationLabels, severityOrder, statusLabels } from './format'
+
+export function PageHeader({
+  title,
+  description,
+  children,
+}: {
+  title: string
+  description: string
+  children?: ReactNode
+}) {
+  return (
+    <header className="page-header">
+      <div>
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </div>
+      {children && <div className="panel-actions">{children}</div>}
+    </header>
+  )
+}
+
+export function StatusPill({ status }: { status: AssessmentStatus }) {
+  return <span className={`status-pill status-pill--${status}`}>{statusLabels[status]}</span>
+}
+
+export function RiskPill({ risk }: { risk: OverallRiskLevel }) {
+  return <span className={`risk-pill risk-pill--${risk}`}>Risk: {risk}</span>
+}
+
+export function ClassificationBadge({ value }: { value: FindingClassification }) {
+  return (
+    <span className={`class-badge class-badge--${value}`}>{classificationLabels[value]}</span>
+  )
+}
+
+/** Severity is only meaningful once a check has observed something. */
+export function SeverityBadge({
+  severity,
+  classification = 'confirmed',
+}: {
+  severity: SeverityLevel
+  classification?: FindingClassification
+}) {
+  if (classification === 'inconclusive') {
+    return <span className="severity-badge severity-badge--unrated">Not rated</span>
+  }
+  return <span className={`severity-badge severity-badge--${severity}`}>{severity}</span>
+}
+
+export function SimulatedBadge() {
+  return (
+    <span
+      className="simulated-badge"
+      title="Produced from synthetic data; the target was not contacted"
+    >
+      Simulated
+    </span>
+  )
+}
+
+export function StatTile({
+  label,
+  value,
+  note,
+  href,
+}: {
+  label: string
+  value: number
+  note: string
+  href: string
+}) {
+  return (
+    <a className="stat-tile" href={href}>
+      <span className="stat-tile__label">{label}</span>
+      <span className="stat-tile__value">{value.toLocaleString()}</span>
+      <span className="stat-tile__note">{note}</span>
+    </a>
+  )
+}
+
+export function EmptyState({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="empty-state">
+      <h3>{title}</h3>
+      <p>{children}</p>
+    </div>
+  )
+}
+
+export function ErrorNotice({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="notice notice--error" role="alert">
+      <span>{message}</span>
+      <button className="text-button" onClick={onRetry}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
+export type Bar = { key: string; label: string; value: number }
+
+/** Horizontal bars with every value printed, so the list is its own table. */
+export function BarList({ label, bars }: { label: string; bars: Bar[] }) {
+  const max = Math.max(1, ...bars.map((bar) => bar.value))
+  return (
+    <ul className="bar-list" aria-label={label}>
+      {bars.map((bar) => (
+        <li key={bar.key} title={`${bar.label}: ${bar.value}`}>
+          <span className="bar-list__label">{bar.label}</span>
+          <span className="bar-list__track" aria-hidden="true">
+            {bar.value > 0 && (
+              <span
+                className={`bar-list__bar bar-list__bar--${bar.key}`}
+                style={{ width: `${(bar.value / max) * 100}%` }}
+              />
+            )}
+          </span>
+          <span className="bar-list__value">{bar.value}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function severityBars(counts: Partial<Record<SeverityLevel, number>>): Bar[] {
+  return severityOrder.map((severity) => ({
+    key: severity,
+    label: severity[0].toUpperCase() + severity.slice(1),
+    value: counts[severity] ?? 0,
+  }))
+}

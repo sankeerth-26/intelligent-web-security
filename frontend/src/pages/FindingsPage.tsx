@@ -1,0 +1,183 @@
+import { useState } from 'react'
+import { getFindings } from '../api'
+import {
+  ClassificationBadge,
+  EmptyState,
+  ErrorNotice,
+  PageHeader,
+  SeverityBadge,
+  SimulatedBadge,
+} from '../components'
+import { categoryLabel, classificationLabels, formatTimestamp, severityOrder } from '../format'
+import { useLoad } from '../hooks'
+
+export function FindingsPage() {
+  const { data, error, loading, reload } = useLoad(getFindings)
+  const [category, setCategory] = useState('')
+  const [classification, setClassification] = useState('')
+  const [severity, setSeverity] = useState('')
+  const [targetId, setTargetId] = useState('')
+
+  const findings = data ?? []
+  const targets = [...new Map(findings.map((item) => [item.target_id, item.target_name]))]
+  const categories = [...new Set(findings.map((item) => item.category))].sort()
+  const visible = findings.filter(
+    (item) =>
+      (!category || item.category === category) &&
+      (!classification || item.classification === classification) &&
+      // An inconclusive check has no severity, so a severity filter excludes it.
+      (!severity || (item.severity === severity && item.classification !== 'inconclusive')) &&
+      (!targetId || item.target_id === Number(targetId)),
+  )
+
+  return (
+    <>
+      <PageHeader
+        title="Findings"
+        description="Every recorded check result that was not a clean pass, across all assessments."
+      >
+        <SimulatedBadge />
+        <button className="button button--quiet" onClick={() => void reload()} disabled={loading}>
+          Refresh
+        </button>
+      </PageHeader>
+
+      {error && <ErrorNotice message={error} onRetry={() => void reload()} />}
+      {!data && !error && <p className="state-message">Loading findings…</p>}
+
+      {data && findings.length === 0 && (
+        <EmptyState title="No findings recorded">
+          Findings appear here when an assessment observes a weakness or cannot reach a conclusion.
+        </EmptyState>
+      )}
+
+      {findings.length > 0 && (
+        <>
+          <dl className="definitions">
+            <div>
+              <dt>Confirmed</dt>
+              <dd>The synthetic evidence shows the weakness.</dd>
+            </div>
+            <div>
+              <dt>Potential</dt>
+              <dd>There are signs, but no proof. Review by hand.</dd>
+            </div>
+            <div>
+              <dt>Inconclusive</dt>
+              <dd>The evidence was not enough to decide.</dd>
+            </div>
+          </dl>
+
+          <div className="filters">
+            <label>
+              Category
+              <select value={category} onChange={(e) => setCategory(e.target.value)}>
+                <option value="">All</option>
+                {categories.map((value) => (
+                  <option key={value} value={value}>
+                    {categoryLabel(value)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Classification
+              <select value={classification} onChange={(e) => setClassification(e.target.value)}>
+                <option value="">All</option>
+                {Object.entries(classificationLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Severity
+              <select value={severity} onChange={(e) => setSeverity(e.target.value)}>
+                <option value="">All</option>
+                {severityOrder.map((value) => (
+                  <option key={value} value={value}>
+                    {value[0].toUpperCase() + value.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Target
+              <select value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+                <option value="">All</option>
+                {targets.map(([id, targetName]) => (
+                  <option key={id} value={id}>
+                    {targetName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="filters__count" role="status">
+              Showing {visible.length} of {findings.length}
+            </span>
+          </div>
+
+          {visible.length === 0 ? (
+            <EmptyState title="No matching findings">Change the filters to see more.</EmptyState>
+          ) : (
+            <section className="panel" aria-label="Findings">
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Finding</th>
+                      <th scope="col">Category</th>
+                      <th scope="col">Classification</th>
+                      <th scope="col">Severity</th>
+                      <th scope="col">Target</th>
+                      <th scope="col">Report</th>
+                      <th scope="col">Recorded</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map((item) => (
+                      <tr key={item.id}>
+                        <td className="finding-cell">
+                          <strong>{item.title}</strong>
+                          <code>{item.rule_id}</code>
+                          {item.evidence_summary && (
+                            <p className="field-hint">{item.evidence_summary}</p>
+                          )}
+                          {item.classification !== 'inconclusive' && (
+                            <p className="field-hint">
+                              <strong>Action:</strong> {item.remediation_title}
+                            </p>
+                          )}
+                        </td>
+                        <td>{categoryLabel(item.category)}</td>
+                        <td>
+                          <ClassificationBadge value={item.classification} />
+                          <p className="field-hint">{item.confidence} confidence</p>
+                        </td>
+                        <td>
+                          <SeverityBadge
+                            severity={item.severity}
+                            classification={item.classification}
+                          />
+                        </td>
+                        <td>
+                          <strong>{item.target_name}</strong>
+                          <code>{item.affected_component}</code>
+                        </td>
+                        <td>
+                          <a href={`#/reports/${item.assessment_id}`}>#{item.assessment_id}</a>
+                        </td>
+                        <td className="nowrap">{formatTimestamp(item.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </>
+  )
+}

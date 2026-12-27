@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.config import BACKEND_DIR, DEFAULT_DATABASE_PATH, get_settings
 
@@ -19,6 +20,8 @@ if database_url.get_backend_name() != "sqlite":
     raise ValueError("This milestone supports SQLite databases only.")
 
 connect_args: dict[str, object] = {"check_same_thread": False}
+# SQL errors must not print values such as target URLs into a log.
+engine_options: dict[str, Any] = {"hide_parameters": True}
 sqlite_path = database_url.database
 if sqlite_path and sqlite_path != ":memory:":
     path = Path(sqlite_path)
@@ -26,8 +29,12 @@ if sqlite_path and sqlite_path != ":memory:":
         path = (BACKEND_DIR / path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     database_url = database_url.set(database=str(path))
+    # Assessment runs use the database from the event loop. With a bounded pool,
+    # a burst of starts could leave a run waiting for a connection that only the
+    # blocked event loop could release, which froze the whole backend.
+    engine_options["poolclass"] = NullPool
 
-engine = create_engine(database_url, connect_args=connect_args)
+engine = create_engine(database_url, connect_args=connect_args, **engine_options)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.authorization.contracts import ManualApprovalRecord
@@ -27,8 +27,37 @@ from app.reconnaissance.contracts import (
 )
 from app.reconnaissance.executor import ReconnaissanceExecutor
 from app.reconnaissance.transport import FakeReconnaissanceTransport
-from app.vulnerability_detection import VulnerabilityDetector
+from app.simulation import SYNTHETIC_SCENARIOS, SimulationApprovalIssuer
+from app.vulnerability_detection import SIMULATION_RULES, VulnerabilityDetector
 from app.vulnerability_service import ServiceOutcome
+
+
+# Stored when a run ended without recording a result, e.g. on a backend restart.
+INTERRUPTED_ERROR_CODE = "interrupted"
+
+
+def recover_interrupted_assessments(
+    session_factory: sessionmaker[Session] | Callable[[], Session],
+) -> int:
+    """Fail assessments left in "running" by a previous process.
+
+    Call this only at startup, before any run is dispatched. Runs execute inside
+    the single supported worker, so a row still marked "running" at that point
+    has no process that could finish it.
+    """
+    with session_factory() as session:
+        result = session.execute(
+            update(Assessment)
+            .where(Assessment.status == "running")
+            .values(
+                status="failed",
+                outcome=ServiceOutcome.EXECUTION_FAILED.value,
+                error_code=INTERRUPTED_ERROR_CODE,
+                completed_at=utc_now(),
+            )
+        )
+        session.commit()
+        return result.rowcount
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +126,8 @@ class AssessmentRunner:
         pipeline_factory: Callable[[Session], SecurityPipeline] | None = None,
         approval_id_resolver: Callable[[int, int], str] | None = None,
         approval_store: InMemoryApprovalStore | None = None,
-        target_path: str = "/",
+        simulation_issuer: SimulationApprovalIssuer | None = None,
+        target_path: str | None = None,
         timeout_seconds: float = 30.0,
     ) -> None:
         self._session_factory = session_factory
@@ -107,8 +137,13 @@ class AssessmentRunner:
             lambda target_id, assessment_id: f"approval_{target_id}_{assessment_id}"
         )
         self.approval_store = approval_store
+        self._simulation_issuer = simulation_issuer
         self._target_path = target_path
         self._timeout_seconds = timeout_seconds
+
+    @property
+    def simulation_mode(self) -> bool:
+        return self._simulation_issuer is not None
 
     @property
     def pipeline(self) -> SecurityPipeline | None:
@@ -208,13 +243,28 @@ class AssessmentRunner:
                     findings_count=0,
                 )
 
+            # Findings record the path that was assessed
+            target_path = self._target_path or normalized_target.path
+            target_id = target.id
+
         # Execute pipeline outside of DB session
+        simulation_approved = False
         try:
+            if self._simulation_issuer is not None:
+                simulation_approved = self._simulation_issuer.issue(
+                    normalized_target,
+                    target_id=target_id,
+                    assessment_id=assessment_id,
+                    approval_id=approval_id,
+                )
             pipeline_result = await pipeline.run(
-                recon_request, target_path=self._target_path
+                recon_request, target_path=target_path
             )
         except Exception:
             pipeline_result = None
+        finally:
+            if simulation_approved:
+                self._simulation_issuer.revoke(approval_id)
 
         # Persist results and transition state atomically
         with self._session_factory() as session:
@@ -259,12 +309,38 @@ class AssessmentRunner:
                 else:
                     terminal_status = "failed"
 
-                assessment.status = terminal_status
-                assessment.outcome = (
+                outcome_value = (
                     outcome.value if hasattr(outcome, "value") else str(outcome)
                 )
-                assessment.error_code = error_code
-                assessment.completed_at = utc_now()
+                finished_at = utc_now()
+                # Claim the row and check its state in one statement. Otherwise a
+                # manual /fail that commits after the check above is overwritten.
+                claimed = session.execute(
+                    update(Assessment)
+                    .where(
+                        Assessment.id == assessment_id,
+                        Assessment.status == "running",
+                    )
+                    .values(
+                        status=terminal_status,
+                        outcome=outcome_value,
+                        error_code=error_code,
+                        completed_at=finished_at,
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                if claimed.rowcount != 1:
+                    session.rollback()
+                    current = session.get(
+                        Assessment, assessment_id, populate_existing=True
+                    )
+                    return AssessmentExecutionOutcome(
+                        assessment_id=assessment_id,
+                        status="failed" if current is None else current.status,
+                        outcome="invalid_state",
+                        error_code="invalid_state",
+                        findings_count=0,
+                    )
 
                 findings_persisted = 0
                 for f in pipeline_result.findings:
@@ -273,7 +349,7 @@ class AssessmentRunner:
                         select(VulnerabilityFindingRecord).where(
                             VulnerabilityFindingRecord.assessment_id == assessment.id,
                             VulnerabilityFindingRecord.finding_id == f.finding_id,
-                            VulnerabilityFindingRecord.target_path == self._target_path,
+                            VulnerabilityFindingRecord.target_path == target_path,
                         )
                     )
                     if existing is None:
@@ -281,7 +357,7 @@ class AssessmentRunner:
                             assessment_id=assessment.id,
                             finding_id=f.finding_id,
                             rule_id=f.rule_id,
-                            target_path=self._target_path,
+                            target_path=target_path,
                             affected_component=f.affected_component,
                             status=f.status.value
                             if hasattr(f.status, "value")
@@ -293,7 +369,9 @@ class AssessmentRunner:
                             category=f.category,
                             remediation_reference=f.remediation_reference,
                             evidence=json.dumps(dict(f.evidence)) if f.evidence else None,
-                            created_at=f.created_at or utc_now(),
+                            # The detector uses a fixed placeholder time so
+                            # that its output stays deterministic.
+                            created_at=finished_at,
                         )
                         session.add(record)
                         findings_persisted += 1
@@ -302,7 +380,7 @@ class AssessmentRunner:
                 return AssessmentExecutionOutcome(
                     assessment_id=assessment_id,
                     status=terminal_status,
-                    outcome=assessment.outcome,
+                    outcome=outcome_value,
                     error_code=error_code,
                     findings_count=findings_persisted,
                 )
@@ -328,10 +406,15 @@ def create_default_assessment_runner(
     *,
     approval_store: InMemoryApprovalStore | None = None,
     transport_response: TransportResponse | None = None,
-    target_path: str = "/",
+    target_path: str | None = None,
     timeout_seconds: float = 30.0,
+    simulation_mode: bool = False,
 ) -> AssessmentRunner:
-    """Factory creating a fully wired AssessmentRunner with standard offline pipeline."""
+    """Factory creating a fully wired AssessmentRunner with standard offline pipeline.
+
+    This is the only place that enables simulation approvals, and it always
+    pairs them with FakeReconnaissanceTransport.
+    """
     if session_factory is None:
         from app.database import SessionLocal
 
@@ -348,8 +431,20 @@ def create_default_assessment_runner(
         },
         bytes_received=512,
     )
-    transport = FakeReconnaissanceTransport(response=default_response)
-    detector = VulnerabilityDetector()
+    transport = FakeReconnaissanceTransport(
+        response=default_response,
+        scenarios=(
+            {s.hostname: s.result for s in SYNTHETIC_SCENARIOS}
+            if simulation_mode
+            else None
+        ),
+        probe_fixtures=(
+            {s.hostname: s.probes for s in SYNTHETIC_SCENARIOS if s.probes is not None}
+            if simulation_mode
+            else None
+        ),
+    )
+    detector = VulnerabilityDetector(SIMULATION_RULES if simulation_mode else None)
 
     def pipeline_factory(session: Session) -> SecurityPipeline:
         grant_provider = AssessmentGrantProvider(session, store)
@@ -364,6 +459,9 @@ def create_default_assessment_runner(
         session_factory=session_factory,
         pipeline_factory=pipeline_factory,
         approval_store=store,
+        simulation_issuer=(
+            SimulationApprovalIssuer(store) if simulation_mode else None
+        ),
         target_path=target_path,
         timeout_seconds=timeout_seconds,
     )

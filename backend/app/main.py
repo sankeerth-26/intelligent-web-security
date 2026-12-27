@@ -3,15 +3,20 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Path, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.assessment_runner import AssessmentRunner, create_default_assessment_runner
+from app.assessment_runner import (
+    AssessmentRunner,
+    create_default_assessment_runner,
+    recover_interrupted_assessments,
+)
 from app.config import get_settings
-from app.database import database_is_available, get_db
+from app.database import SessionLocal, database_is_available, get_db
 from app.models import (
     Assessment,
     TargetApplication,
@@ -23,16 +28,41 @@ from app.reporting import (
     AssessmentNotFoundError,
     ReportExporter,
     ReportingService,
+    classify_finding_status,
+    describe_evidence,
+    parse_and_validate_evidence,
+    rule_to_severity,
 )
+from app.reporting.remediation import get_remediation_guidance
 from app.schemas import (
     AssessmentRead,
     AssessmentReportRead,
+    DetectionRuleRead,
+    FindingOverviewRead,
     FindingRead,
+    SimulationTargetRead,
+    SystemInfoRead,
     TargetCreate,
     TargetRead,
 )
+from app.simulation import EXECUTION_MODE, SYNTHETIC_SCENARIOS
+from app.url_privacy import mask_path, redact_url
+from app.vulnerability_detection import DEFAULT_RULES, SIMULATION_RULES
 
 logger = logging.getLogger(__name__)
+
+
+def _recover_interrupted_runs() -> None:
+    if not database_is_available():
+        return
+    try:
+        recovered = recover_interrupted_assessments(SessionLocal)
+    except SQLAlchemyError:
+        # For example, migrations have not been applied yet.
+        logger.warning("Interrupted assessments could not be checked at startup.")
+        return
+    if recovered:
+        logger.warning("Marked %d interrupted assessment(s) as failed.", recovered)
 
 
 @asynccontextmanager
@@ -45,7 +75,10 @@ async def lifespan(app: FastAPI):
     # Initialize default assessment runner during normal application startup
     if not hasattr(app.state, "assessment_runner") or app.state.assessment_runner is None:
         if get_db not in app.dependency_overrides:
-            app.state.assessment_runner = create_default_assessment_runner()
+            _recover_interrupted_runs()
+            app.state.assessment_runner = create_default_assessment_runner(
+                simulation_mode=settings.simulation_mode
+            )
     yield
 
 
@@ -69,6 +102,25 @@ async def database_error_handler(
     return JSONResponse(
         status_code=500,
         content={"detail": "An unexpected database error occurred"},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(
+    _request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Name the invalid field without repeating what was sent.
+
+    A rejected target URL may contain a password.
+    """
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": [
+                {"type": error["type"], "loc": error["loc"], "msg": error["msg"]}
+                for error in exc.errors()
+            ]
+        },
     )
 
 
@@ -100,6 +152,35 @@ async def database_health() -> dict[str, str]:
             detail={"status": "error", "database": "unavailable"},
         )
     return {"status": "ok", "database": "connected"}
+
+
+@app.get("/api/system", response_model=SystemInfoRead)
+def system_info(runner: RunnerDep = None) -> SystemInfoRead:
+    """Describe the active configuration and what this system can really do."""
+    simulation_mode = runner is not None and runner.simulation_mode
+    return SystemInfoRead(
+        environment=settings.environment,
+        database_available=database_is_available(),
+        execution_mode=EXECUTION_MODE,
+        simulation_mode=simulation_mode,
+        live_scanning_available=False,
+        transport="FakeReconnaissanceTransport",
+        rules=[
+            DetectionRuleRead(
+                rule_id=rule.rule_id,
+                title=get_remediation_guidance(None, rule.rule_id).title,
+                category=rule.category,
+                severity=rule_to_severity(rule.rule_id).value,
+            )
+            for rule in (SIMULATION_RULES if simulation_mode else DEFAULT_RULES)
+        ],
+        simulation_targets=[
+            SimulationTargetRead(url=s.url, description=s.description)
+            for s in SYNTHETIC_SCENARIOS
+        ]
+        if simulation_mode
+        else [],
+    )
 
 
 @app.post("/api/targets", response_model=TargetRead, status_code=201)
@@ -160,6 +241,48 @@ def list_assessments(
         .order_by(Assessment.id)
     )
     return list(session.scalars(statement))
+
+
+@app.get("/api/assessments", response_model=list[AssessmentRead])
+def list_all_assessments(session: DbSession) -> list[Assessment]:
+    return list(session.scalars(select(Assessment).order_by(Assessment.id.desc())))
+
+
+@app.get("/api/findings", response_model=list[FindingOverviewRead])
+def list_all_findings(session: DbSession) -> list[FindingOverviewRead]:
+    statement = (
+        select(VulnerabilityFindingRecord, TargetApplication)
+        .join(Assessment, VulnerabilityFindingRecord.assessment_id == Assessment.id)
+        .join(
+            TargetApplication,
+            Assessment.target_application_id == TargetApplication.id,
+        )
+        .order_by(VulnerabilityFindingRecord.id.desc())
+    )
+    return [
+        FindingOverviewRead(
+            id=finding.id,
+            assessment_id=finding.assessment_id,
+            target_id=target.id,
+            target_name=target.name,
+            rule_id=finding.rule_id,
+            title=finding.title,
+            category=finding.category,
+            classification=classify_finding_status(finding.status).value,
+            severity=rule_to_severity(finding.rule_id).value,
+            confidence=finding.confidence,
+            affected_component=redact_url(finding.affected_component),
+            target_path=mask_path(finding.target_path),
+            created_at=finding.created_at,
+            evidence_summary=describe_evidence(
+                parse_and_validate_evidence(finding.evidence)
+            ),
+            remediation_title=get_remediation_guidance(
+                finding.remediation_reference, finding.rule_id
+            ).title,
+        )
+        for finding, target in session.execute(statement)
+    ]
 
 
 @app.get("/api/assessments/{assessment_id}", response_model=AssessmentRead)

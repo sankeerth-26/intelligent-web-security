@@ -29,13 +29,16 @@ Security teams and researchers evaluating web applications need traceable target
 
 | Capability Area | Current Status | Implementation Details |
 | :--- | :--- | :--- |
-| **Target Management** | **Implemented** | `POST /api/targets`, `GET /api/targets`, `GET /api/targets/{target_id}` with whitespace trimming, length caps, and HTTP/HTTPS URL validation (`backend/app/schemas.py`). |
-| **Assessment Lifecycle** | **Implemented** | `POST /api/targets/{target_id}/assessments`, `GET /api/targets/{target_id}/assessments`, `GET /api/assessments/{assessment_id}`, `/start`, `/complete`, `/fail` with atomic status transitions. |
+| **Target Management** | **Implemented** | `POST /api/targets`, `GET /api/targets`, `GET /api/targets/{target_id}` with whitespace trimming, length caps, and HTTP/HTTPS URL validation (`backend/app/schemas.py`). A URL is rejected before it is stored if it has a username or password part, or a value whose name is on a fixed list of names for passwords, tokens, keys and signatures. This check cannot recognize every secret; see [Secrets in Target URLs](docs/STAGE7_PRODUCTION_HARDENING.md#secrets-in-target-urls). Other query values, fragments and `name=value` parts of a path are stored, but hidden in every API reply, report and export (`backend/app/url_privacy.py`). For targets saved earlier, see [Removing Old Secrets](docs/STAGE7_PRODUCTION_HARDENING.md#removing-old-secrets-from-stored-targets). |
+| **Assessment Lifecycle** | **Implemented** | `POST /api/targets/{target_id}/assessments`, `GET /api/targets/{target_id}/assessments`, `GET /api/assessments`, `GET /api/assessments/{assessment_id}`, `/start`, `/complete`, `/fail` with atomic status transitions. The dashboard refreshes running assessments every 2 seconds. Assessments left `running` by a stopped backend are marked `failed` (`interrupted`) at the next startup. |
+| **Dashboard** | **Implemented** | Overview, Targets, Findings, Reports and System pages. All figures come from `GET /api/assessments`, `GET /api/findings`, `GET /api/targets` and `GET /api/system`. |
 | **Authorization & Scope Contracts** | **Implemented (Internal Only)** | `AssessmentGrantProvider`, `AuthorizationPolicy`, and `DestinationSafetyPolicy` enforce fail-closed origin, port, path-prefix, query, expiry, and private/metadata-IP checks. |
 | **Reconnaissance Transport** | **Simulated Only** | Executed in-process through `FakeReconnaissanceTransport` and `DefaultAddressResolver`; no outbound HTTP scanner exists. |
-| **Live API Assessment Execution** | **Disabled by Default** | `create_default_assessment_runner()` seeds an empty `InMemoryApprovalStore()`, so live `POST /api/assessments/{id}/start` calls fail closed with `authorization_denied` unless test/programmatic approvals are supplied. |
+| **Live API Assessment Execution** | **Disabled by Default** | `create_default_assessment_runner()` seeds an empty `InMemoryApprovalStore()`, so `POST /api/assessments/{id}/start` runs fail closed with `authorization_denied` unless test/programmatic approvals are supplied. |
+| **Simulation Mode** | **Optional, Off by Default** | `SIMULATION_MODE=true` issues a 60-second in-memory approval for hosts ending in `.test` only. Responses are synthetic, no target is contacted, and all other hosts stay denied (`backend/app/simulation.py`). |
 | **Vulnerability Detection Rules** | **Implemented (Deterministic)** | Five rule-based offline checks in `backend/app/vulnerability_detection.py` (`WEB-TRANSPORT-001`, `WEB-HEADER-001`, `WEB-HEADER-002`, `WEB-HEADER-003`, `WEB-HEADER-004`). |
-| **Reporting & Export** | **Implemented** | Risk aggregation (`ReportingService`), remediation catalog, `GET /api/assessments/{id}/report`, and Markdown/JSON export via `GET /api/assessments/{id}/report/export`. |
+| **SQL Injection & XSS Rules** | **Simulated Only** | `WEB-SQLI-001` and `WEB-XSS-001` read hand-written synthetic pages for reserved `.test` hosts, and only in simulation mode (`backend/app/simulated_probes.py`). They send no input, contact no website and execute no script. Eight example hosts cover confirmed, potential, safe and inconclusive results. They do not measure accuracy on real sites; see their [known limits](docs/STAGE7_TESTING_EVALUATION.md#addendum-simulated-sql-injection-and-xss-checks). |
+| **Reporting & Export** | **Implemented** | Findings are classified as confirmed, potential or inconclusive, and only confirmed findings set the overall risk. An assessment completed by hand, without evaluated checks, is reported as risk unknown and never as clean. Failed reports name the cause, such as a denied authorization or an interruption. Credentials and query values in target URLs are left out of reports. Risk aggregation (`ReportingService`), remediation catalog, `GET /api/assessments/{id}/report`, and Markdown/JSON export via `GET /api/assessments/{id}/report/export`. |
 | **AI/ML Vulnerability Analysis** | **Planned / Not Integrated** | No ML framework, LLM client, or trained model exists in the codebase or dependencies. |
 | **External User Auth & RBAC** | **Not Implemented** | No user accounts, login routes, API keys, JWT/session authentication, or role-based access control exist. |
 
@@ -105,6 +108,9 @@ flowchart TD
 │   │   ├── models.py
 │   │   ├── pipeline.py
 │   │   ├── schemas.py
+│   │   ├── simulated_probes.py
+│   │   ├── simulation.py
+│   │   ├── url_privacy.py
 │   │   ├── vulnerability_detection.py
 │   │   ├── vulnerability_service.py
 │   │   ├── authorization/
@@ -126,6 +132,7 @@ flowchart TD
 │   │   └── reporting/
 │   │       ├── __init__.py
 │   │       ├── contracts.py
+│   │       ├── evidence.py
 │   │       ├── exporter.py
 │   │       ├── remediation.py
 │   │       └── service.py
@@ -137,16 +144,20 @@ flowchart TD
 │   │       ├── 0002_initial_application_schema.py
 │   │       └── 0003_vulnerability_findings.py
 │   └── tests/
+│       ├── conftest.py
 │       ├── test_api.py
+│       ├── test_assessment_reliability.py
 │       ├── test_authorization.py
 │       ├── test_execution.py
 │       ├── test_reconnaissance.py
+│       ├── test_simulated_injection.py
 │       ├── test_stage2e_integration.py
 │       ├── test_stage2f_runner_api.py
 │       ├── test_stage2g_reporting.py
 │       ├── test_stage2h_system_integration.py
 │       ├── test_stage7a_detection_evaluation.py
 │       ├── test_stage7b_hardening.py
+│       ├── test_url_privacy.py
 │       ├── test_vulnerability_detection.py
 │       └── test_vulnerability_service.py
 ├── docs/
@@ -154,6 +165,8 @@ flowchart TD
 │   ├── STAGE7_DEPLOYMENT.md
 │   ├── STAGE7_PRODUCTION_HARDENING.md
 │   └── STAGE7_TESTING_EVALUATION.md
+├── screenshots/
+│   └── dashboard-improvements/   # seven images of the simulated demonstration
 └── frontend/
     ├── .env.example
     ├── .gitignore
@@ -167,11 +180,22 @@ flowchart TD
     └── src/
         ├── App.test.tsx
         ├── App.tsx
+        ├── ReportView.tsx
         ├── api.test.ts
         ├── api.ts
+        ├── components.tsx
+        ├── dashboard.test.tsx
+        ├── format.ts
+        ├── hooks.ts
         ├── index.css
         ├── main.tsx
-        └── test-setup.ts
+        ├── test-setup.ts
+        └── pages/
+            ├── FindingsPage.tsx
+            ├── OverviewPage.tsx
+            ├── ReportsPage.tsx
+            ├── SystemPage.tsx
+            └── TargetsPage.tsx
 ```
 
 ---
@@ -179,7 +203,7 @@ flowchart TD
 ## G. Prerequisites
 
 - **Python:** 3.11 or newer (`3.12` used in CI and container images)
-- **Node.js & npm:** Node.js `20` LTS in CI and `node:20-alpine` Docker builds (local Vite 8 development may require Node.js `20.19+` or `22.12+`)
+- **Node.js & npm:** Node.js `22.13` or newer in the 22 line (CI uses Node.js `22`). The frontend tests do not support Node.js 20. The Docker image uses `node:20-alpine` only to build the frontend, which needs `20.19+`
 - **Docker (Optional — For Containerized Local Run):** Docker Engine / Docker Desktop with Docker Compose v2 (`docker compose`)
 
 ---
@@ -209,6 +233,39 @@ python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --workers 1
 
 > [!IMPORTANT]
 > `backend/app/config.py` reads `os.environ` directly and does **not** load `.env` files automatically. Set environment variables in your shell or container environment.
+
+### Simulated demonstration
+
+To demonstrate complete assessments without contacting any website, start the backend with simulation mode and a separate database. Run from `backend/` with the virtual environment active:
+
+```powershell
+$env:DATABASE_URL = "sqlite:///./data/demo.db"
+$env:SIMULATION_MODE = "true"
+python -m alembic upgrade head
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Then start the frontend, open **Targets**, and choose one of the simulated examples:
+
+| Target | Expected result |
+| :--- | :--- |
+| `https://compliant.test/` | Completed, no findings, risk none |
+| `https://missing-headers.test/` | Four confirmed findings, risk high |
+| `https://weak-policy.test/account` | Four confirmed findings, risk high |
+| `https://redirect.test/` | Four potential findings, risk unknown |
+| `https://ambiguous.test/` | One inconclusive check, risk unknown |
+| `https://unavailable.test/` | Failed with a synthetic transport error |
+| `https://sqli-confirmed.test/products` | One confirmed finding, risk critical |
+| `https://sqli-potential.test/products` | One potential finding, risk unknown |
+| `https://sqli-safe.test/products` | No findings, risk none |
+| `https://sqli-inconclusive.test/products` | One inconclusive check, risk unknown |
+| `https://xss-confirmed.test/search` | One confirmed finding, risk high |
+| `https://xss-potential.test/search` | One potential finding, risk unknown |
+| `https://xss-safe.test/search` | No findings, risk none |
+| `https://xss-inconclusive.test/search` | One inconclusive check, risk unknown |
+| Any host that does not end in `.test` | Failed, authorization denied |
+
+These results describe synthetic responses, not real websites. The Docker Compose stack does not enable simulation mode.
 
 ---
 
@@ -247,6 +304,7 @@ npm run build
 | `DATABASE_URL` | `sqlite:///...` (`backend/data/intelligent_web_security.db`) | `sqlite:////app/data/intelligent_web_security.db` | Backend runtime | SQLite-only URI validated fail-closed by `_validate_sqlite_url` in [backend/app/config.py](backend/app/config.py). |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | `http://127.0.0.1:8080,http://localhost:8080` | Backend runtime | Comma-separated `http`/`https` origins; `*`, paths, queries, fragments, and credentials are rejected. |
 | `ENVIRONMENT` | `development` | `production` | Backend runtime | Informational environment identifier in `Settings`. |
+| `SIMULATION_MODE` | `false` | Not set (off) | Backend runtime | Enables simulated assessments for `.test` hosts. An unrecognized value stops startup. |
 | `VITE_API_BASE_URL` | `http://localhost:8000` | `/api` | Frontend build time | Embedded statically by Vite during build. In Compose, browser `/api/api/...` requests match Nginx `location /api/` with `proxy_pass http://backend:8000/;` so FastAPI receives `/api/...`. |
 
 See [backend/.env.example](backend/.env.example) and [frontend/.env.example](frontend/.env.example) for non-secret templates. Do not commit `.env`, `.env.local`, tokens, or database files.
@@ -319,7 +377,7 @@ Implemented in [backend/app/main.py](backend/app/main.py):
 > 2. **No Verified Live Network Scanning:** Live outbound HTTP scanning, DNS resolution, and TLS verification are not implemented or verified.
 > 3. **No Live-Scan Claims:** Simulated reconnaissance outcomes must not be represented as real-world target vulnerability scanning.
 > 4. **Incomplete Authentication & RBAC:** The application has no operator login, session tokens, API keys, or Role-Based Access Control on `/api/*` endpoints.
-> 5. **Empty Default Approval Store:** `create_default_assessment_runner()` creates an empty `InMemoryApprovalStore()`, so actual assessment execution fails closed (`authorization_denied`) through the default API without programmatic/test approvals.
+> 5. **Empty Default Approval Store:** `create_default_assessment_runner()` creates an empty `InMemoryApprovalStore()`, so actual assessment execution fails closed (`authorization_denied`) through the default API without programmatic/test approvals. Optional simulation mode approves `.test` hosts only and always uses the fake transport.
 > 6. **Public Deployment Prohibited:** Do not expose this system to the public internet or untrusted networks until external/internal authentication, RBAC, and persistent authorization controls are implemented.
 > 7. **Restricted Local/Private Scope:** Intended only for localhost (`127.0.0.1`) evaluation or restricted internal networks behind a separately configured authenticating reverse proxy or private mesh (see [docs/STAGE7_PRODUCTION_HARDENING.md](docs/STAGE7_PRODUCTION_HARDENING.md)).
 > 8. **Pending Docker Runtime Verification:** Stage 7D container builds, startup, health checks, proxy routing, and volume persistence remain `NOT RUN — Docker unavailable` on the implementation workstation where Stage 7D was authored.
@@ -338,4 +396,4 @@ Implemented in [backend/app/main.py](backend/app/main.py):
 | **6. Reporting & Complete System Integration** | Report service, remediation guidance, Markdown/JSON export, UI integration | **Implemented** |
 | **7. Testing, Evaluation & Final Deployment** | 7A Evaluation, 7B Hardening, 7C GitHub Actions CI, 7D Compose Packaging | **Implemented in Repository** *(Docker runtime execution pending)* |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for team responsibilities, branch discipline, security boundaries, and publication approval requirements.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the project workflow, branch discipline, security boundaries, and publication approval requirements.

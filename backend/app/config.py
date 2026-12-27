@@ -256,6 +256,16 @@ def _parse_and_validate_cors_origins(raw: str | None) -> tuple[str, ...]:
     return tuple(validated)
 
 
+def _parse_bool(name: str, raw: str | None) -> bool:
+    """Parse an opt-in flag. Unset means off; an unclear value is an error."""
+    value = (raw or "").strip().lower()
+    if value in ("", "false", "0", "no", "off"):
+        return False
+    if value in ("true", "1", "yes", "on"):
+        return True
+    raise ValueError(f"{name} must be 'true' or 'false'.")
+
+
 @dataclass(frozen=True)
 class Settings:
     """Immutable application settings container."""
@@ -263,6 +273,7 @@ class Settings:
     database_url: str = DEFAULT_DATABASE_URL
     cors_allowed_origins: tuple[str, ...] = DEFAULT_CORS_ORIGINS
     environment: str = "development"
+    simulation_mode: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -285,6 +296,9 @@ class Settings:
             database_url=db_url,
             cors_allowed_origins=cors_origins,
             environment=environment,
+            simulation_mode=_parse_bool(
+                "SIMULATION_MODE", source.get("SIMULATION_MODE")
+            ),
         )
 
 

@@ -301,3 +301,118 @@ def test_concurrent_start_only_transitions_assessment_once(client: TestClient) -
     started = client.get(f"/api/assessments/{assessment['id']}").json()
     assert started["status"] == "running"
     assert started["started_at"].endswith("Z")
+
+
+# --- credentials in target URLs --------------------------------------------------
+
+CREDENTIAL_URLS = [
+    "https://alice:hunter2@example.com/",
+    "http://hunter2@example.com/",
+    "https://@example.com/",
+    "https://:hunter2@example.com/",
+    "https://al%40ice:hunter2@example.com/",
+    "https://a@b:hunter2@example.com/",
+    "HTTPS://alice:hunter2@example.com/",
+    r"https:\\alice:hunter2@example.com/",
+    "https:/alice:hunter2@example.com/",
+    "https:alice:hunter2@example.com/",
+    "https://alice:hun\tter2@example.com/",
+    "ftp://alice:hunter2@example.com/",
+]
+
+
+@pytest.mark.parametrize("url", CREDENTIAL_URLS)
+def test_credentials_in_a_target_url_are_rejected_without_an_echo(
+    client: TestClient, caplog, url: str
+) -> None:
+    caplog.set_level("DEBUG")
+    response = client.post("/api/targets", json={"name": "T", "base_url": url})
+    assert response.status_code == 422
+    assert "hunter2" not in response.text
+    assert "alice" not in response.text
+    assert "hunter2" not in caplog.text
+    assert [error["loc"] for error in response.json()["detail"]] == [["body", "base_url"]]
+    assert client.get("/api/targets").json() == []
+
+
+def test_credential_rejection_says_what_to_change(client: TestClient) -> None:
+    response = client.post(
+        "/api/targets", json={"name": "T", "base_url": CREDENTIAL_URLS[0]}
+    )
+    assert "username or password" in response.json()["detail"][0]["msg"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/@team",
+        "https://example.com/a/b@c",
+        "https://example.com?mail=a@b.test",
+        "https://example.com/#a@b",
+        "https://example.com:8443/path",
+    ],
+)
+def test_at_sign_outside_the_authority_is_accepted(client: TestClient, url: str) -> None:
+    response = client.post("/api/targets", json={"name": "T", "base_url": url})
+    assert response.status_code == 201
+    assert "[redacted]@" not in response.json()["base_url"]
+    with next(app.dependency_overrides[get_db]()) as session:
+        assert session.get(TargetApplication, response.json()["id"]).base_url == url
+
+
+def test_targets_cannot_be_updated(client: TestClient) -> None:
+    """There is no update route. A new one needs the same credential check."""
+    target = create_target(client)
+    for method in ("put", "patch", "post"):
+        response = getattr(client, method)(
+            f"/api/targets/{target['id']}", json={"base_url": CREDENTIAL_URLS[0]}
+        )
+        assert response.status_code == 405
+    routes = {
+        (route.path, method)
+        for route in app.routes
+        if route.path.startswith("/api/targets")
+        for method in getattr(route, "methods", ())
+    }
+    assert {r for r in routes if r[1] in {"PUT", "PATCH", "POST"}} == {
+        ("/api/targets", "POST"),
+        ("/api/targets/{target_id}/assessments", "POST"),
+    }
+
+
+@pytest.mark.parametrize("url", [u for u in CREDENTIAL_URLS if "hunter2" in u])
+def test_previously_stored_credentials_are_never_shown(
+    client: TestClient, url: str
+) -> None:
+    with next(app.dependency_overrides[get_db]()) as session:
+        target = TargetApplication(name="Old", base_url=url)
+        session.add(target)
+        session.flush()
+        row = Assessment(target_application_id=target.id, status="failed")
+        session.add(row)
+        session.commit()
+        target_id, assessment_id = target.id, row.id
+
+    report = f"/api/assessments/{assessment_id}/report"
+    replies = [
+        client.get(path).text
+        for path in (
+            "/api/targets",
+            f"/api/targets/{target_id}",
+            report,
+            report + "/export?format=json",
+            report + "/export?format=markdown",
+        )
+    ]
+    for text in replies:
+        assert "hunter2" not in text and "ter2" not in text
+        assert "example.com" in text
+    assert "[redacted]@example.com" in replies[0]
+    with next(app.dependency_overrides[get_db]()) as session:
+        assert session.get(TargetApplication, target_id).base_url == url
+
+
+def test_database_errors_do_not_contain_values() -> None:
+    from app.database import engine as application_engine
+
+    assert application_engine.hide_parameters is True

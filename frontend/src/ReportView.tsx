@@ -1,0 +1,250 @@
+import { useState } from 'react'
+import { downloadAssessmentReportExport, type AssessmentReport, type ExportFormat } from './api'
+import {
+  BarList,
+  ClassificationBadge,
+  RiskPill,
+  SeverityBadge,
+  SimulatedBadge,
+  severityBars,
+} from './components'
+import {
+  categoryLabel,
+  checksWereEvaluated,
+  errorMessage,
+  failureMessage,
+  formatTimestamp,
+  notEvaluatedMessage,
+  statusLabels,
+} from './format'
+
+const exportLabels: Record<ExportFormat, string> = {
+  markdown: 'Export Markdown',
+  json: 'Export JSON',
+}
+
+export function ReportView({
+  report,
+  onClose,
+}: {
+  report: AssessmentReport
+  onClose?: () => void
+}) {
+  const [exporting, setExporting] = useState<ExportFormat | null>(null)
+  const [exportError, setExportError] = useState('')
+  const { summary } = report
+
+  async function handleExport(format: ExportFormat) {
+    setExporting(format)
+    setExportError('')
+    let downloadUrl: string | null = null
+    try {
+      const { blob, filename } = await downloadAssessmentReportExport(report.assessment_id, format)
+      downloadUrl = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = downloadUrl
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      const urlToRevoke = downloadUrl
+      window.setTimeout(() => window.URL.revokeObjectURL(urlToRevoke), 500)
+    } catch (err) {
+      if (downloadUrl) window.URL.revokeObjectURL(downloadUrl)
+      setExportError(errorMessage(err))
+    } finally {
+      setExporting(null)
+    }
+  }
+
+  return (
+    <div
+      className="report-container"
+      role="region"
+      aria-label={`Report for Assessment #${report.assessment_id}`}
+    >
+      <div className="report-header">
+        <div className="report-title-group">
+          <h4>Security Assessment Report</h4>
+          <RiskPill risk={summary.overall_risk} />
+          <SimulatedBadge />
+        </div>
+        <div className="report-actions">
+          {(['markdown', 'json'] as const).map((format) => (
+            <button
+              key={format}
+              className="button button--quiet button--export"
+              onClick={() => void handleExport(format)}
+              disabled={exporting !== null}
+            >
+              {exporting === format ? 'Exporting…' : exportLabels[format]}
+            </button>
+          ))}
+          {onClose && (
+            <button className="text-button" onClick={onClose}>
+              Close
+            </button>
+          )}
+        </div>
+      </div>
+
+      {exportError && (
+        <p className="notice notice--error" role="alert">
+          {exportError}
+        </p>
+      )}
+
+      <p className="notice notice--simulated" role="note">
+        {report.simulation_notice}
+      </p>
+
+      <dl className="report-facts">
+        <div>
+          <dt>Target</dt>
+          <dd>{report.target_name}</dd>
+        </div>
+        <div>
+          <dt>URL</dt>
+          <dd>{report.target_base_url}</dd>
+        </div>
+        <div>
+          <dt>Assessment status</dt>
+          <dd>{statusLabels[report.status]}</dd>
+        </div>
+        <div>
+          <dt>Generated</dt>
+          <dd>{formatTimestamp(report.generated_at)}</dd>
+        </div>
+      </dl>
+
+      {report.status === 'failed' && (
+        <p className="notice notice--failure" role="note">
+          {failureMessage(report)}
+        </p>
+      )}
+      {report.status === 'completed' && !checksWereEvaluated(report) && (
+        <p className="notice notice--warning" role="note">
+          {notEvaluatedMessage(report)}
+        </p>
+      )}
+
+      <p className="report-desc">{summary.risk_description}</p>
+
+      {/* Zero counts would look like a clean result if no check was evaluated. */}
+      {(checksWereEvaluated(report) || report.findings.length > 0) && (
+        <div className="report-metrics">
+          {[
+            { label: 'Confirmed', value: summary.confirmed_findings },
+            { label: 'Potential', value: summary.potential_findings },
+            { label: 'Inconclusive', value: summary.inconclusive_findings },
+          ].map(({ label, value }) => (
+            <div className="report-metric-card" key={label}>
+              <div className="report-metric-card__value">{value}</div>
+              <div className="report-metric-card__label">{label}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {summary.confirmed_findings > 0 && (
+        <>
+          <h4>Confirmed findings by severity</h4>
+          <BarList
+            label="Confirmed findings by severity"
+            bars={severityBars(summary.severity_counts)}
+          />
+        </>
+      )}
+
+      {report.findings.length > 0 && (
+        <>
+          <h4>Findings and checks ({report.findings.length})</h4>
+          <ul className="report-findings-list">
+            {report.findings.map((finding) => (
+              <li key={finding.id} className="report-finding-card">
+                <div className="report-finding-card__header">
+                  <h5 className="report-finding-card__title">{finding.title}</h5>
+                  <div className="report-finding-card__meta">
+                    <ClassificationBadge value={finding.classification} />
+                    <SeverityBadge
+                      severity={finding.severity}
+                      classification={finding.classification}
+                    />
+                  </div>
+                </div>
+                <p className="field-hint">
+                  {categoryLabel(finding.category)} · <code>{finding.affected_component}</code> · Rule{' '}
+                  <code>{finding.rule_id}</code> · {finding.confidence} confidence
+                </p>
+                {finding.evidence_summary && (
+                  <p className="report-finding-card__evidence">{finding.evidence_summary}</p>
+                )}
+                {finding.classification === 'inconclusive' ? (
+                  <p className="field-hint">
+                    The evidence was missing or contradictory, so this check neither found nor ruled
+                    out a weakness.
+                  </p>
+                ) : (
+                  <div className="report-remediation-box">
+                    <h5>Action: {finding.remediation.title}</h5>
+                    <p>{finding.remediation.summary}</p>
+                    <p className="field-hint">
+                      <strong>Verification:</strong> {finding.remediation.verification_steps}
+                    </p>
+                    {finding.remediation.caveats && (
+                      <p className="report-caveats">
+                        <strong>Caution:</strong> {finding.remediation.caveats}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {finding.evidence && (
+                  <details className="evidence">
+                    <summary>Evidence</summary>
+                    <pre>{JSON.stringify(finding.evidence, null, 2)}</pre>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {report.recommendations.length > 0 && (
+        <div className="report-recommendations-section">
+          <h4>Remediation plan ({report.recommendations.length})</h4>
+          <ul className="report-recommendations-list">
+            {report.recommendations.map((item) => (
+              <li key={item.reference} className="report-finding-card">
+                <div className="report-finding-card__header">
+                  <h5 className="report-finding-card__title">{item.title}</h5>
+                  <SeverityBadge severity={item.severity} />
+                </div>
+                <p className="field-hint">{item.summary}</p>
+                {item.configuration_example && (
+                  <div className="report-remediation-box">
+                    <h5>Recommended configuration</h5>
+                    <pre>{item.configuration_example}</pre>
+                  </div>
+                )}
+                <p className="field-hint">
+                  <strong>Verification:</strong> {item.verification_steps}
+                </p>
+                {item.caveats && (
+                  <p className="field-hint">
+                    <strong>Caution:</strong> {item.caveats}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="advisory-notice-box" role="note">
+        <strong>Safety Advisory Notice:</strong>
+        {report.advisory_notice}
+      </div>
+    </div>
+  )
+}

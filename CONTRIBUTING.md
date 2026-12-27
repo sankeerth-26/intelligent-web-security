@@ -1,6 +1,6 @@
 # Contributing Guidelines
 
-Contributions to the **Intelligent Web Security System** must follow disciplined engineering, security, and Team Lead review practices across all code, configuration, and documentation updates.
+Contributions to the **Intelligent Web Security System** must follow disciplined engineering, security, and review practices across all code, configuration, and documentation updates.
 
 ---
 
@@ -14,21 +14,16 @@ Contributions to the **Intelligent Web Security System** must follow disciplined
 
 ---
 
-## B. Team Identification
+## B. Project Ownership
 
-- **TM1** — Tharun G
-- **TM2** — Rohan M
-
-### Roles & Authority
-- **TM2 (Team Lead)** retains final approval authority for:
-  - Project scope
-  - Architecture
-  - Security boundaries
-  - Database changes
-  - Dependency changes
-  - Git publication
-  - Deployment
-- **TM1** performs assigned implementation, documentation, source review, and verification work.
+The **project owner** coordinates development, reviews all changes, and has final approval authority for:
+- Project scope
+- Architecture
+- Security boundaries
+- Database changes
+- Dependency changes
+- Git publication
+- Deployment
 
 ---
 
@@ -37,10 +32,10 @@ Contributions to the **Intelligent Web Security System** must follow disciplined
 - Work only on authorized branches (verify active branch before making changes).
 - Inspect the current branch, `HEAD`, remote state, and working-tree status before editing.
 - Keep all modifications strictly limited to explicitly approved files.
-- Preserve existing unrelated work; never discard or clean another contributor's changes without authorization.
+- Preserve existing unrelated work; never discard or clean existing changes without authorization.
 - Avoid destructive Git commands (`reset --hard`, `clean -fd`, `checkout --`).
 - Do not rewrite shared history or force-push (`--force`, `--force-with-lease`).
-- Coordinate shared API contract, schema, and setup changes with affected teammates.
+- Coordinate shared API contract, schema, and setup changes with the project owner.
 - Do not add AI attribution trailers to commits.
 
 ---
@@ -82,22 +77,22 @@ All contributors must strictly enforce these boundaries:
 - **Schema Changes via Alembic:** Use Alembic migrations for schema updates; never rely on runtime `create_all()` or commit `*.db` files.
 - **No Unauthorized Network Scanning:** Never initiate unauthorized live network scanning or target communication outside explicitly approved offline/authorized scope.
 - **No Weakening of Security Controls:** Never disable validation, bypass authorization grants, weaken CORS restrictions, or relax assertions to make tests pass.
-- **No Unapproved Structural Changes:** Do not alter dependencies, database schemas, CI workflows, or architecture without explicit Team Lead authorization.
+- **No Unapproved Structural Changes:** Do not alter dependencies, database schemas, CI workflows, or architecture without explicit authorization from the project owner.
 - **No Public Deployment Without Controls:** Never expose the application to public or untrusted networks while authentication, RBAC, and persistent authorization controls remain incomplete.
 
 ---
 
 ## G. Git Publication Approval
 
-Implementation approval authorizes local editing and verification only; it does **not** automatically authorize staging, committing, pushing, or deployment. Publication requires a separate Team Lead authorization step following this sequence:
+Implementation approval authorizes local editing and verification only; it does **not** automatically authorize staging, committing, pushing, or deployment. Publication requires separate approval from the project owner, following this sequence:
 
 1. Inspect active branch, `HEAD`, remote state, and working tree.
 2. Complete implementation and required verification checks.
 3. Review exact diffs and confirm strict file scope.
-4. Obtain explicit **TM2 (Team Lead)** approval for Git publication.
+4. Obtain the project owner's explicit approval for Git publication.
 5. Stage only explicitly authorized file paths (`git add -- <paths>`).
 6. Review the staged diff (`git diff --cached` and `git diff --cached --check`).
-7. Commit using the exact Team Lead-approved commit message (no `--amend` on shared history).
+7. Commit using the exact approved commit message (no `--amend` on shared history).
 8. Push to the target remote branch only with explicit authorization (fast-forward only; never force-push).
 9. Verify post-publication local `HEAD`, remote branch SHA synchronization, and a clean working tree.
 
@@ -105,4 +100,4 @@ Implementation approval authorizes local editing and verification only; it does 
 
 ## Handoff Summary Requirements
 
-Before handoff, summarize what changed, list exact verification commands and outcomes, identify any `NOT RUN` checks, and note anything TM2 or the next contributor needs to verify.
+Before handoff, summarize what changed, list exact verification commands and outcomes, identify any `NOT RUN` checks, and note anything the project owner still needs to verify.

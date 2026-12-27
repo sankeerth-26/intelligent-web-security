@@ -6,6 +6,7 @@ import App from './App'
 
 const api = vi.hoisted(() => ({
   getHealth: vi.fn(),
+  getSystemInfo: vi.fn(),
   getTargets: vi.fn(),
   createTarget: vi.fn(),
   getAssessments: vi.fn(),
@@ -43,12 +44,26 @@ function assessment(id: number, status: Assessment['status']): Assessment {
     started_at: status === 'pending' ? null : '2026-10-08T10:01:00Z',
     completed_at:
       status === 'completed' || status === 'failed' ? '2026-10-08T10:02:00Z' : null,
+    outcome: null,
+    error_code: null,
+    execution_mode: 'simulated',
   }
 }
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset()
+  window.location.hash = '#/targets'
   api.getHealth.mockResolvedValue({ status: 'ok' })
+  api.getSystemInfo.mockResolvedValue({
+    environment: 'test',
+    database_available: true,
+    execution_mode: 'simulated',
+    simulation_mode: false,
+    live_scanning_available: false,
+    transport: 'FakeReconnaissanceTransport',
+    rules: [],
+    simulation_targets: [],
+  })
   api.getTargets.mockResolvedValue([target])
   api.createTarget.mockResolvedValue(target)
   api.getAssessments.mockResolvedValue([])
@@ -124,6 +139,58 @@ describe('target and assessment workspace', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('absolute HTTP or HTTPS URL')
     expect(api.createTarget).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'https://alice:hunter2@example.test/',
+    'https://hunter2@example.test/',
+    'https://@example.test/',
+  ])('rejects credentials in a target URL without repeating them (%s)', async (url) => {
+    const user = userEvent.setup()
+    api.getTargets.mockResolvedValue([])
+    render(<App />)
+
+    await user.type(await screen.findByLabelText('Name'), 'Example')
+    await user.type(screen.getByLabelText('Base URL'), url)
+    await user.click(screen.getByRole('button', { name: 'Save target' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Remove the username and password')
+    expect(document.body.textContent).not.toContain('hunter2')
+    expect(api.createTarget).not.toHaveBeenCalled()
+  })
+
+  it('explains why the backend rejected a URL without repeating it', async () => {
+    const user = userEvent.setup()
+    const message = 'The URL must not contain passwords, tokens, keys or signatures.'
+    api.createTarget.mockRejectedValue(new ApiError(message, 422))
+    render(<App />)
+
+    await user.type(await screen.findByLabelText('Name'), 'Example')
+    await user.type(screen.getByLabelText('Base URL'), 'https://example.test/?token=s3cret')
+    await user.click(screen.getByRole('button', { name: 'Save target' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    expect(document.body.textContent).not.toContain('s3cret')
+  })
+
+  it('shows only the masked URL after a target with a query is saved', async () => {
+    const user = userEvent.setup()
+    const masked = 'https://example.test/?ref=[redacted]'
+    const saved = { ...target, base_url: masked }
+    api.getTargets.mockResolvedValueOnce([]).mockResolvedValue([saved])
+    api.createTarget.mockResolvedValue(saved)
+    render(<App />)
+
+    await user.type(await screen.findByLabelText('Name'), 'Example')
+    const field = screen.getByLabelText('Base URL') as HTMLInputElement
+    expect(field.autocomplete).toBe('off')
+    await user.type(field, 'https://example.test/?ref=s3cret')
+    await user.click(screen.getByRole('button', { name: 'Save target' }))
+
+    expect((await screen.findAllByText(masked)).length).toBeGreaterThan(0)
+    expect(field.value).toBe('')
+    expect(document.body.innerHTML).not.toContain('s3cret')
   })
 
   it('loads assessments when another target is selected', async () => {
@@ -286,7 +353,12 @@ describe('target and assessment workspace', () => {
         total_findings: 1,
         severity_counts: { critical: 0, high: 1, medium: 0, low: 0, informational: 0 },
         category_counts: { header_security: 1 },
+        confirmed_findings: 1,
+        potential_findings: 0,
+        inconclusive_findings: 0,
       },
+      execution_mode: 'simulated',
+      simulation_notice: 'SIMULATED ASSESSMENT: the target was never contacted.',
       findings: [
         {
           id: 1,
@@ -299,6 +371,7 @@ describe('target and assessment workspace', () => {
           affected_component: 'https://example.test/app',
           target_path: '/app',
           status: 'confirmed_observation',
+          classification: 'confirmed',
           evidence: { status: 'missing_header' },
           remediation: {
             reference: 'REM-2C/v1/WEB-HEADER-002',
@@ -327,6 +400,7 @@ describe('target and assessment workspace', () => {
 
     expect(await screen.findByText('Security Assessment Report')).not.toBeNull()
     expect(screen.getByText('Risk: high')).not.toBeNull()
+    expect(screen.getByText(/SIMULATED ASSESSMENT/)).not.toBeNull()
     expect(screen.getByText(/High-priority security vulnerabilities were detected/)).not.toBeNull()
     expect(screen.getByText('Missing Content-Security-Policy')).not.toBeNull()
     expect(screen.getByText(/Safety Advisory Notice/)).not.toBeNull()

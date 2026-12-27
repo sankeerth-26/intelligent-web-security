@@ -7,6 +7,8 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Mapping
 
+from app.simulation import EXECUTION_MODE, SIMULATION_NOTICE
+
 
 class SeverityLevel(StrEnum):
     """Standardized finding vulnerability severity levels."""
@@ -41,6 +43,45 @@ HUMAN_VERIFICATION_ADVISORY = (
 )
 
 
+class FindingClassification(StrEnum):
+    """How far the collected evidence supports a finding."""
+
+    CONFIRMED = "confirmed"
+    POTENTIAL = "potential"
+    INCONCLUSIVE = "inconclusive"
+
+
+def classify_finding_status(status: str) -> FindingClassification:
+    """Map a stored finding status; unrecognized values are never confirmed."""
+    if status == "confirmed_observation":
+        return FindingClassification.CONFIRMED
+    if status == "suspected_vulnerability":
+        return FindingClassification.POTENTIAL
+    return FindingClassification.INCONCLUSIVE
+
+
+_EVALUATED_OUTCOMES = frozenset({"findings_detected", "analysis_complete"})
+
+
+def checks_were_evaluated(status: str, outcome: str | None) -> bool:
+    """Return True only if the detection rules ran to the end.
+
+    An assessment can be completed by hand, without a run. It then has no
+    outcome, and its lack of findings says nothing about the target.
+    """
+    return status == "completed" and outcome in _EVALUATED_OUTCOMES
+
+
+def unevaluated_cause(outcome: str | None) -> str:
+    """Say why a completed assessment has no evaluated checks.
+
+    Only a run records an outcome, so a completion without one was made by hand.
+    """
+    if outcome is None:
+        return "This assessment was marked as completed by hand, without a finished run."
+    return "This assessment ran, but did not collect enough evidence."
+
+
 @dataclass(frozen=True, slots=True)
 class RemediationGuidance:
     """Actionable remediation guidance mapped to a rule or finding."""
@@ -72,17 +113,32 @@ class ReportFinding:
     status: str
     evidence: Mapping[str, Any] | None
     remediation: RemediationGuidance
+    created_at: datetime | None = None
+    evidence_summary: str | None = None
+    classification: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "classification", classify_finding_status(self.status).value
+        )
 
 
 @dataclass(frozen=True, slots=True)
 class ReportSummary:
-    """Structured executive summary of assessment findings and overall risk."""
+    """Structured executive summary of assessment findings and overall risk.
+
+    ``total_findings`` and ``category_counts`` cover every recorded item.
+    ``severity_counts`` covers confirmed findings only.
+    """
 
     overall_risk: OverallRiskLevel
     risk_description: str
     total_findings: int
     severity_counts: dict[str, int]
     category_counts: dict[str, int]
+    confirmed_findings: int = 0
+    potential_findings: int = 0
+    inconclusive_findings: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,3 +158,5 @@ class AssessmentReport:
     findings: tuple[ReportFinding, ...]
     recommendations: tuple[RemediationGuidance, ...]
     advisory_notice: str = HUMAN_VERIFICATION_ADVISORY
+    execution_mode: str = EXECUTION_MODE
+    simulation_notice: str = SIMULATION_NOTICE

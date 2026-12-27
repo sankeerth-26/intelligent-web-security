@@ -143,6 +143,57 @@ _REMEDIATION_REGISTRY: dict[str, RemediationGuidance] = {
         priority=5,
         severity=SeverityLevel.LOW,
     ),
+    "REM-2C/v1/WEB-SQLI-001": RemediationGuidance(
+        reference="REM-2C/v1/WEB-SQLI-001",
+        title="Use Parameterized Database Queries",
+        summary=(
+            "Input that becomes part of a SQL statement can change what the statement does. "
+            "An attacker could read, change or delete data. Send every value to the database "
+            "as a bound parameter, and never build SQL by joining strings."
+        ),
+        configuration_example=(
+            "# Python (DB-API): the value is never part of the SQL text\n"
+            "cursor.execute(\"SELECT name FROM products WHERE id = ?\", (product_id,))\n\n"
+            "# SQLAlchemy\n"
+            "session.scalars(select(Product).where(Product.id == product_id))"
+        ),
+        verification_steps=(
+            "Review every query that uses the named parameter and confirm that it is bound. "
+            "Add an automated test that sends a quote character and expects a normal response."
+        ),
+        caveats=(
+            "Table and column names cannot be bound; choose them from a fixed list. Also give the "
+            "database account only the rights it needs, and hide database errors from users. "
+            "Neither replaces parameterized queries."
+        ),
+        priority=1,
+        severity=SeverityLevel.CRITICAL,
+    ),
+    "REM-2C/v1/WEB-XSS-001": RemediationGuidance(
+        reference="REM-2C/v1/WEB-XSS-001",
+        title="Encode Output for Its HTML Context",
+        summary=(
+            "Input that is returned without encoding can add script to the page. An attacker could "
+            "then act as the user who opens a prepared link. Encode every value for the place where "
+            "it appears: element text, attribute, script or URL."
+        ),
+        configuration_example=(
+            "# Jinja2: keep automatic escaping on, and do not use the 'safe' filter on input\n"
+            "env = Environment(autoescape=True)\n\n"
+            "# React: render the value as text; avoid dangerouslySetInnerHTML\n"
+            "<p>{searchTerm}</p>"
+        ),
+        verification_steps=(
+            "Submit a harmless value that contains quotes and angle brackets, and confirm in the page "
+            "source that they appear encoded in every place where the value is returned."
+        ),
+        caveats=(
+            "HTML encoding is not enough inside scripts, event handlers or URLs. A strict "
+            "Content-Security-Policy limits the damage but does not replace encoding."
+        ),
+        priority=1,
+        severity=SeverityLevel.HIGH,
+    ),
 }
 
 # Bidirectional association between remediation reference and rule ID
@@ -152,6 +203,8 @@ _REMEDIATION_TO_RULE: dict[str, str] = {
     "REM-2C/v1/WEB-HEADER-004": "WEB-HEADER-004",
     "REM-2C/v1/WEB-HEADER-003": "WEB-HEADER-003",
     "REM-2C/v1/WEB-HEADER-001": "WEB-HEADER-001",
+    "REM-2C/v1/WEB-SQLI-001": "WEB-SQLI-001",
+    "REM-2C/v1/WEB-XSS-001": "WEB-XSS-001",
 }
 
 _RULE_TO_REMEDIATION_REF: dict[str, str] = {

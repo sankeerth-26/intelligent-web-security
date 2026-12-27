@@ -62,7 +62,7 @@ The workflow defines two decoupled jobs that execute independently and in parall
        |  (Runner: ubuntu-latest)  |             |  (Runner: ubuntu-latest)  |
        +---------------------------+             +---------------------------+
        | - Checkout repository     |             | - Checkout repository     |
-       | - Setup Python 3.12       |             | - Setup Node.js 20        |
+       | - Setup Python 3.12       |             | - Setup Node.js 22        |
        | - Pip cache & install     |             | - Npm cache & npm ci      |
        | - Backend pytest          |             | - Vitest test suite       |
        |   (complete test suite    |             | - TypeScript check        |
@@ -92,9 +92,9 @@ The workflow pins verified runtime versions matching project requirements:
 - **Backend Runtime:** Python `3.12`
   - Configured via `actions/setup-python@v5`.
   - Satisfies dependencies in `backend/requirements.txt` (`fastapi>=0.115`, `uvicorn>=0.34`, `SQLAlchemy>=2.0`, `Alembic>=1.13`) and `backend/requirements-dev.txt` (`pytest>=8.0,<9.0`, `httpx>=0.27`).
-- **Frontend Runtime:** Node.js `20`
+- **Frontend Runtime:** Node.js `22`
   - Configured via `actions/setup-node@v4`.
-  - Active LTS release compatible with Vite 8 (`^8.3.0`), React 19 (`^19.2.0`), TypeScript ~6.0 (`~6.0.2`), and Vitest 5 (`^5.0.3`) as locked in `frontend/package-lock.json`.
+  - LTS release line compatible with Vite 8 (`^8.3.0`), React 19 (`^19.2.0`), TypeScript ~6.0 (`~6.0.2`), and Vitest 5 (`^5.0.3`) as locked in `frontend/package-lock.json`. Vitest 5.0.3 does not support Node.js 20, and the locked `jsdom` needs at least `22.13` within Node.js 22.
 
 ---
 
@@ -150,6 +150,7 @@ All test modules in `backend/tests/` are executed in a single comprehensive run 
 - Stage 7A deterministic vulnerability detection evaluation (`test_stage7a_detection_evaluation.py`).
 - Stage 7B production hardening and configuration tests (`test_stage7b_hardening.py`).
 - Vulnerability detection rules and service tests (`test_vulnerability_detection.py`, `test_vulnerability_service.py`).
+- Assessment reliability, simulated injection rules and URL privacy tests (`test_assessment_reliability.py`, `test_simulated_injection.py`, `test_url_privacy.py`).
 
 ---
 
@@ -284,4 +285,4 @@ If any check fails in CI:
 
 1. **Single-OS CI Execution:** The workflow runs exclusively on `ubuntu-latest`. While local verification has been performed on Windows (PowerShell), CI does not execute a parallel matrix on Windows or macOS runners.
 2. **Artifact Uploads:** The compiled frontend `dist/` bundle is verified during build but not uploaded as a persistent GitHub Actions artifact, keeping CI execution lightweight. (Deployment automation will be addressed in Stage 7D).
-3. **Reconnaissance Header Limitation:** `ReconnaissanceResult` stores presence markers rather than raw HTTP header dictionaries; end-to-end assessments without injected headers produce `INSUFFICIENT_EVIDENCE` for header rules.
+3. **Reconnaissance Header Limitation:** Header values come only from `FakeReconnaissanceTransport` and are held in memory for one analysis. If no values are collected, the header rules produce `INSUFFICIENT_EVIDENCE`.

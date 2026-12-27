@@ -21,6 +21,7 @@ Application configuration is loaded from environment variables and encapsulated 
 | `DATABASE_URL` | Application default: absolute path under `backend/data/intelligent_web_security.db`<br>`.env.example`: `sqlite:///./data/intelligent_web_security.db` | SQLAlchemy connection string for SQLite database.<br><br>**Application default:**<br>- An absolute SQLite database path under:<br>  `backend/data/intelligent_web_security.db`<br><br>**`.env.example` value:**<br>- `sqlite:///./data/intelligent_web_security.db`<br>- This is a relative-path override resolved from the backend directory. | Must begin with `sqlite:///`. Non-SQLite schemes, remote host authorities (including `localhost`), query parameters, fragments, and null bytes are rejected with `ValueError`. |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated list of allowed browser origins for CORS. | Fail-closed validation. Strict RFC 1123 hostname label checking, numeric port range validation (1–65535), IPv4/IPv6 parsing. At most one trailing slash accepted; multiple trailing slashes, wildcards (`*`), paths (`/api`), credentials, queries, fragments, and non-http(s) schemes are rejected. |
 | `ENVIRONMENT` | `development` | Deployment environment identifier (`development`, `test`, `staging`). | Informational string flag. |
+| `SIMULATION_MODE` | `false` | Runs simulated assessments for hosts ending in `.test`. Responses are synthetic and no target is contacted. | `true` or `false` (also `1`/`0`, `yes`/`no`, `on`/`off`). Any other value stops startup. |
 | `VITE_API_BASE_URL` | `http://localhost:8000` | Frontend API base URL. | **Build-time configuration**. Statically bundled by Vite into frontend assets. Changing this requires running `npm run build` or restarting the Vite dev server. |
 
 ---
@@ -124,6 +125,51 @@ The application provides two distinct health probes designed for container orche
   Internal database file paths, table schemas, and SQL dialect details are never exposed to clients.
 - **CORS Restriction:** `CORSMiddleware` enforces the parsed origin list with `allow_credentials=False`. Wildcard origins (`*`) are disallowed by configuration validation.
 - **No In-Band Network Scanning:** The assessment runner utilizes `FakeReconnaissanceTransport`, guaranteeing that no arbitrary IP scanning or unauthorized outbound connections can be triggered through the API.
+
+---
+
+### Secrets in Target URLs
+
+`POST /api/targets` checks a URL before anything is stored. It rejects:
+
+- a username or password, also inside a nested URL;
+- a query, path or fragment value whose name contains, for example, `token`, `password`, `secret`, `api_key`, `authorization`, `credential`, `session` or `signature`. Letter case, punctuation, percent-encoding and separators such as `;` make no difference;
+- JSON Web Tokens and bearer tokens under any name;
+- spaces, backslashes and control characters, which programs read in different ways.
+
+Other query values are accepted and stored, but never shown. The check goes by names, so it does not recognize every secret. These are accepted and stored:
+
+- a secret in a plain path segment (`/reset/abc123`), which is also **shown**;
+- a secret without a name (`?abc123`) or under an unrelated name (`?x=abc123`);
+- names that are not on the list, such as `code`, `pin`, `cookie`, `creds`, `private`, `sharedkey` or `masterkey`, and misspelled names.
+
+The full list is in `backend/app/url_privacy.py`. Do not enter a URL that contains a secret of any kind.
+
+### Removing Old Secrets from Stored Targets
+
+The application never changes targets that were saved before this check existed. It only hides their secrets. Removing them is a manual task that **needs separate approval**, because it changes existing records:
+
+1. Treat every stored secret as exposed. Change or revoke it first; the steps below do not make it safe again.
+2. Stop the backend and copy the database file to a protected place.
+3. List the affected IDs without printing any URL. Run this from `backend/`, on the copy, and replace `COPY.db`:
+
+   ```python
+   import sqlite3
+   from app.url_privacy import check_new_url
+
+   for target_id, url in sqlite3.connect("COPY.db").execute(
+       "SELECT id, base_url FROM target_applications ORDER BY id"
+   ):
+       try:
+           check_new_url(url)
+       except ValueError as error:
+           print(target_id, error)
+   ```
+
+4. Review the list and approve each ID. A changed URL also changes what earlier assessments of that target refer to.
+5. Test the change on the copy: for each approved ID, set `base_url` to the same URL without the secret. If the secret was in the path, also change `target_path` and `affected_component` in `vulnerability_findings`.
+6. Repeat the change on the real database in one transaction. Run `PRAGMA secure_delete = ON` before it and `VACUUM` after it, so that old values do not stay in the file.
+7. Run step 3 again. Start the backend, check the targets and reports, and then delete the copies.
 
 ---
 

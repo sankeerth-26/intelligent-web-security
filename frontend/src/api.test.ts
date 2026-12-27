@@ -5,9 +5,13 @@ import {
   createAssessment,
   createTarget,
   downloadAssessmentReportExport,
+  failAssessment,
+  getAllAssessments,
   getAssessmentReport,
   getAssessments,
+  getFindings,
   getHealth,
+  getSystemInfo,
   getTargets,
   startAssessment,
 } from './api'
@@ -53,6 +57,23 @@ describe('frontend API helpers', () => {
       `${apiBaseUrl}/api/assessments/42/start`,
       { method: 'POST' },
     )
+  })
+
+  it('constructs the dashboard endpoint paths', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse([])))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await getAllAssessments()
+    await getFindings()
+    await getSystemInfo()
+    await failAssessment(42)
+
+    expect(fetchMock.mock.calls).toEqual([
+      [`${apiBaseUrl}/api/assessments`, undefined],
+      [`${apiBaseUrl}/api/findings`, undefined],
+      [`${apiBaseUrl}/api/system`, undefined],
+      [`${apiBaseUrl}/api/assessments/42/fail`, { method: 'POST' }],
+    ])
   })
 
   it('parses successful JSON for health and target creation', async () => {
@@ -154,6 +175,14 @@ describe('frontend API helpers', () => {
     expect(fetchMock).toHaveBeenCalledWith(`${apiBaseUrl}/api/assessments/42/report`, undefined)
   })
 
+  it('explains that an unfinished assessment has no report', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ detail: 'running' }, 409)))
+    await expect(getAssessmentReport(42)).rejects.toMatchObject({
+      status: 409,
+      message: 'This assessment has not finished, so it has no report yet.',
+    })
+  })
+
   it('downloads assessment report export in markdown or json format', async () => {
     const mockContent = '# Report Markdown'
     const fetchMock = vi.fn().mockResolvedValue(
@@ -173,6 +202,26 @@ describe('frontend API helpers', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       `${apiBaseUrl}/api/assessments/42/report/export?format=markdown`,
     )
+  })
+
+  it('explains a rejected target URL and falls back to a general message', async () => {
+    const reply = (body: unknown) =>
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(body, 422)))
+    const input = { name: 'T', base_url: 'https://example.test/?token=s3cret' }
+    const error = { type: 'value_error', loc: ['body', 'base_url'] }
+
+    reply({ detail: [{ ...error, msg: 'Value error, must not contain passwords' }] })
+    await expect(createTarget(input)).rejects.toThrow('The URL must not contain passwords.')
+
+    const general = 'Some submitted values are invalid. Check them and try again.'
+    for (const body of [
+      { detail: [{ ...error, loc: ['body', 'name'], msg: 'other' }] },
+      { detail: 'text' },
+      null,
+    ]) {
+      reply(body)
+      await expect(createTarget(input)).rejects.toThrow(general)
+    }
   })
 
   it('throws ApiError with descriptive message when export request fails with 409', async () => {

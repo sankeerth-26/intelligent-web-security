@@ -13,6 +13,15 @@ from pydantic import (
 )
 from pydantic.networks import HttpUrl
 
+from app.simulation import EXECUTION_MODE
+from app.url_privacy import (
+    check_new_url,
+    contains_secret,
+    mask_path,
+    mask_url,
+    redact_url,
+)
+
 
 http_url_adapter = TypeAdapter(HttpUrl)
 
@@ -32,6 +41,14 @@ class TargetCreate(BaseModel):
                 raise ValueError("must not be empty or whitespace")
         return value
 
+    @field_validator("name")
+    @classmethod
+    def reject_secret_url_as_name(cls, value: str) -> str:
+        """A URL pasted into the name must not get around the URL check."""
+        if "://" in value and contains_secret(value):
+            raise ValueError("must not contain a URL with passwords, tokens or keys")
+        return value
+
     @field_validator("base_url")
     @classmethod
     def require_http_url_with_hostname(cls, value: str) -> str:
@@ -41,6 +58,7 @@ class TargetCreate(BaseModel):
             raise ValueError(
                 "must be an absolute HTTP or HTTPS URL with a hostname"
             ) from exc
+        check_new_url(value)
         return value
 
 
@@ -51,6 +69,11 @@ class TargetRead(BaseModel):
     name: str
     base_url: str
     created_at: datetime
+
+    @field_serializer("base_url")
+    def hide_secrets(self, value: str) -> str:
+        """Show the URL without query values, or secrets saved in the past."""
+        return mask_url(value)
 
     @field_serializer("created_at")
     def serialize_created_at(self, value: datetime) -> datetime:
@@ -68,6 +91,7 @@ class AssessmentRead(BaseModel):
     completed_at: datetime | None
     outcome: str | None = None
     error_code: str | None = None
+    execution_mode: str = EXECUTION_MODE
 
     @field_serializer("created_at", "started_at", "completed_at")
     def serialize_timestamps(self, value: datetime | None) -> datetime | None:
@@ -91,9 +115,65 @@ class FindingRead(BaseModel):
     evidence: str | None = None
     created_at: datetime
 
+    @field_serializer("target_path")
+    def hide_path_secrets(self, value: str) -> str:
+        return mask_path(value)
+
+    @field_serializer("affected_component")
+    def hide_component_secrets(self, value: str) -> str:
+        return redact_url(value)
+
     @field_serializer("created_at")
     def serialize_created_at(self, value: datetime) -> datetime:
         return _as_utc(value)
+
+
+class FindingOverviewRead(BaseModel):
+    """A finding with its owning assessment and target, for cross-target views."""
+
+    id: int
+    assessment_id: int
+    target_id: int
+    target_name: str
+    rule_id: str
+    title: str
+    category: str
+    classification: str
+    severity: str
+    confidence: str
+    affected_component: str
+    target_path: str
+    created_at: datetime
+    execution_mode: str = EXECUTION_MODE
+    evidence_summary: str | None = None
+    remediation_title: str
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> datetime:
+        return _as_utc(value)
+
+
+class DetectionRuleRead(BaseModel):
+    rule_id: str
+    title: str
+    category: str
+    severity: str
+
+
+class SimulationTargetRead(BaseModel):
+    url: str
+    description: str
+
+
+class SystemInfoRead(BaseModel):
+    environment: str
+    database_available: bool
+    execution_mode: str
+    simulation_mode: bool
+    live_scanning_available: bool
+    transport: str
+    rules: list[DetectionRuleRead]
+    simulation_targets: list[SimulationTargetRead]
 
 
 class RemediationGuidanceRead(BaseModel):
@@ -125,6 +205,13 @@ class ReportFindingRead(BaseModel):
     status: str
     evidence: dict[str, Any] | None = None
     remediation: RemediationGuidanceRead
+    classification: str
+    evidence_summary: str | None = None
+    created_at: datetime | None = None
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime | None) -> datetime | None:
+        return _as_utc(value) if value is not None else None
 
 
 class ReportSummaryRead(BaseModel):
@@ -135,6 +222,9 @@ class ReportSummaryRead(BaseModel):
     total_findings: int
     severity_counts: dict[str, int]
     category_counts: dict[str, int]
+    confirmed_findings: int
+    potential_findings: int
+    inconclusive_findings: int
 
 
 class AssessmentReportRead(BaseModel):
@@ -153,6 +243,8 @@ class AssessmentReportRead(BaseModel):
     findings: list[ReportFindingRead]
     recommendations: list[RemediationGuidanceRead]
     advisory_notice: str
+    execution_mode: str
+    simulation_notice: str
 
     @field_serializer("generated_at")
     def serialize_generated_at(self, value: datetime) -> datetime:

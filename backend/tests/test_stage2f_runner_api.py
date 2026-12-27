@@ -307,7 +307,7 @@ async def test_runner_clean_analysis_complete_lifecycle(test_db, offline_guard):
             },
             bytes_received=256,
         ),
-        detector=VulnerabilityDetector(rules=[WebTransport001Rule()]),
+        detector=VulnerabilityDetector(),
     )
 
     runner = AssessmentRunner(session_factory, pipeline_factory=factory)
