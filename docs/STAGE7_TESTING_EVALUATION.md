@@ -173,3 +173,16 @@ None of the example hosts depends on these cases.
 Not covered: time-based, second-order and out-of-band SQL injection; stored and DOM-based XSS.
 
 Tests: `backend/tests/test_simulated_injection.py`.
+
+## Addendum: Measured full-suite run (27 December 2026)
+
+Measured on the implementation workstation at commit `24dc68f` (the subsequent docs-only commit `002faf7` changes no tested code, and GitHub Actions re-confirmed both jobs green at `002faf7`). These are observed results, not expected counts.
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Backend suite | `python -m pytest tests -q` | 1,337 passed, 0 failed, 0 skipped, 1 warning, 146.76 s |
+| Frontend suite | `npx vitest run` | 137 passed, 0 failed, 0 skipped, 4 files, 18.16 s |
+| Type check + build | `npm run build` (`tsc && vite build`) | Passed, 27 modules, 453 ms, exit 0 |
+| Database integrity | `PRAGMA integrity_check` / `foreign_key_check` | `ok`, no foreign-key errors, both DBs at migration `0004_execution_mode` |
+
+The single backend warning is an upstream `StarletteDeprecationWarning` from the FastAPI test client, not a Sentinel failure. The two project databases were unchanged (SHA-256 `6d389f85…` and `9085b0d8…`). API-contract, Markdown/JSON export, cancellation, timeout, error-handling, simulated and mocked-lab checks all run within the backend suite above. No detection-accuracy claim is made beyond what the fixtures measure.

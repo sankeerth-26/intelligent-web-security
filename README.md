@@ -72,14 +72,35 @@ Verified directly against [backend/requirements.txt](backend/requirements.txt), 
 
 ```mermaid
 flowchart TD
-    Browser["Host Browser (Localhost Only)"] -->|"Development: localhost:5173\nCompose: http://127.0.0.1:8080 (/api/api/...)"| Nginx["Frontend / Reverse Proxy\n(Vite Dev Server or Nginx :8080)"]
+    Browser["Host Browser (localhost only)"] -->|"Development: localhost:5173\nCompose: http://127.0.0.1:8080 (/api/api/...)"| Nginx["Frontend / Reverse Proxy\n(Vite Dev Server or Nginx :8080)"]
     Nginx -->|"Compose internal network: /api/ -> / (/api/...)"| API["FastAPI Backend\n(uvicorn --workers 1, internal :8000)"]
     API --> DB[("SQLite Database\nintelligent_web_security.db")]
-    API -->|"BackgroundTasks"| Runner["AssessmentRunner & SecurityPipeline"]
-    Runner --> Auth["AssessmentGrantProvider\n(InMemoryApprovalStore - Empty by Default)"]
-    Runner --> Recon["ReconnaissanceExecutor\n(FakeReconnaissanceTransport - Offline Only)"]
-    Recon --> Rules["VulnerabilityDetector & ReportingService\n(Deterministic Rule Evaluation)"]
-    Rules --> DB
+    API -->|"POST /start: pending -> running, then BackgroundTasks"| Runner["AssessmentRunner & SecurityPipeline"]
+    API -.->|"Local lab only: consume one-use approval before running"| Auth["InMemoryApprovalStore\n(empty by default)"]
+    Runner --> Recon["ReconnaissanceExecutor"]
+    Recon -->|"Simulated (default)"| Fake["FakeReconnaissanceTransport\n(offline, synthetic)"]
+    Recon -->|"Local lab (opt-in, approved)"| Lab["LabHttpTransport\n(loopback 127.0.0.1 only)"]
+    Auth -.-> Lab
+    Fake --> Rules["VulnerabilityDetector & ReportingService\n(deterministic rule evaluation)"]
+    Lab --> Rules
+    Rules -->|"findings persisted only on completed"| DB
+```
+
+The assessment lifecycle has exactly four persisted states (`pending`, `running`, `completed`, `failed`; `backend/app/models.py`). There is no separate `cancelled` status: a stopped, timed-out or unreachable run ends as `failed`, with the cause recorded in `outcome` / `error_code`. Findings are persisted only when a run reaches `completed`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: create assessment
+    pending --> running: POST /start (local lab consumes its one-use approval first)
+    running --> completed: findings detected, analysis complete, or insufficient evidence
+    running --> failed: execution failed, timed out, invalid input, cancelled, or lab unreachable
+    running --> failed: interrupted by backend restart (recovered at startup)
+    completed --> [*]
+    failed --> [*]
+    note right of completed
+        Findings persist only on completed.
+        Failed runs (including cancelled) retain no findings.
+    end note
 ```
 
 ---
