@@ -19,7 +19,7 @@ Nothing else is requested. All requests are fixed in `backend/app/lab_profile.py
 
 ## SQL injection profile
 
-`LAB_PROFILE=juice-shop-sqli-1` adds a test of one input: the parameter `q` of `GET /rest/products/search`, without a login. Cross-site scripting stays not evaluated.
+`LAB_PROFILE=juice-shop-sqli-1` adds a test of one input: the parameter `q` of `GET /rest/products/search`, without a login. Cross-site scripting stays [not evaluated](#cross-site-scripting).
 
 **Before any test input is sent**, the run must have a valid approval, reach the exact address, read version `20.5.0`, find the expected page title, and get the same non-empty result from two normal searches. A wrong address, version or title fails the run at once. An unusable normal search ends the test as inconclusive.
 
@@ -45,6 +45,14 @@ A general database error is not recognized as a syntax error, and even a recogni
 - **Scope of the result:** reports list SQL injection in every other input as not evaluated, so no finding does not mean that the application is safe.
 
 The inputs were written from the published source code of Juice Shop 20.5.0. Automated tests run them against that query in an in-memory SQLite table. The real error reply of version 20.5.0 was recognized in the [supervised run](#supervised-sql-injection-demonstration-27-december-2026). If an error reply is not recognized, the result is at most potential.
+
+## Cross-site scripting
+
+Simulated XSS detection is implemented (`WEB-XSS-001`), from hand-written synthetic pages; it measures no real site. **Live reflected XSS is not evaluated.** Sentinel speaks HTTP only and runs no browser-side JavaScript, so it cannot observe a sink that executes in the browser.
+
+A source review of Juice Shop 20.5.0 found no scenario an HTTP-only client could confirm: its reflected and "local" XSS render client-side in the Angular app (DOM sinks), and the one unauthenticated server-rendered HTML reflection, the Express error page, is HTML-escaped by `errorhandler`. Reflection is not the same as executable XSS.
+
+**Not evaluated does not mean safe.** It means Sentinel did not and could not test it; the application may still be vulnerable.
 
 ## Safeguards
 
