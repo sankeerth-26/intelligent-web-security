@@ -573,7 +573,14 @@ def test_a_stop_signal_ends_a_run_before_the_server_exits(api, monkeypatch):
                     assert received.wait(5)  # The server still gets the signal.
 
                 api.lab.before_reply = interrupt
-                await asyncio.to_thread(api.start, assessment_id)
+                run = asyncio.create_task(
+                    asyncio.to_thread(api.start, assessment_id)
+                )
+                # Python runs signal handlers in the main thread. Like uvicorn, wake
+                # up regularly: on Linux a sleeping loop would not notice the signal.
+                while not run.done():
+                    await asyncio.sleep(0.01)
+                await run
                 return assessment_id
 
         assessment_id = asyncio.run(serve())
