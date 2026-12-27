@@ -134,8 +134,8 @@ def _product_search(name: str, value: str) -> ProfileRequest:
     )
 
 
-# Written from the source code of Juice Shop v20.5.0, but not yet used with a running
-# copy; see docs/LAB_ASSESSMENT.md. The input becomes part of a LIKE '%...%' pattern.
+# Written from the source code of Juice Shop v20.5.0 and used in one supervised run;
+# see docs/LAB_ASSESSMENT.md. The input becomes part of a LIKE '%...%' pattern.
 JUICE_SHOP_SQLI = replace(
     JUICE_SHOP,
     profile_id="juice-shop-sqli-1",

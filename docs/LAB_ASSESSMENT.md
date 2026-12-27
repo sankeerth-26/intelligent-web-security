@@ -2,9 +2,9 @@
 
 Lab mode lets Sentinel read two public pages of one deliberately vulnerable application on this computer. A second profile, which must be chosen separately, also [tests one search field for SQL injection](#sql-injection-profile). Lab mode is **off by default**. Every other assessment stays simulated.
 
-**Status:** the backend and the [dashboard](#dashboard) are implemented. The automated tests use mock HTTP only. On 27 December 2026, lab mode was also used in a [supervised demonstration](#supervised-demonstration-27-december-2026) against OWASP Juice Shop 20.5.0, with the default profile only. **The SQL injection profile has not been used with a real Juice Shop.** Keep lab mode off except for a supervised run.
+**Status:** the backend and the [dashboard](#dashboard) are implemented. The automated tests use mock HTTP only. On 27 December 2026, lab mode was also used in two supervised demonstrations against OWASP Juice Shop 20.5.0: [four runs](#supervised-demonstration-27-december-2026) with the default profile, and [one run](#supervised-sql-injection-demonstration-27-december-2026) with the SQL injection profile. Keep lab mode off except for a supervised run.
 
-This is a demonstration on one deliberately vulnerable application. It does not show that Sentinel is ready for production or how accurate it is on other websites.
+These are demonstrations on one deliberately vulnerable application. They do not show that Sentinel is ready for production or how accurate it is on other websites.
 
 ## What a lab run does
 
@@ -39,12 +39,12 @@ Nothing else is requested. All requests are fixed in `backend/app/lab_profile.py
 
 A general database error is not recognized as a syntax error, and even a recognized one never confirms anything alone. A stop, a timeout, a lost connection or an oversized reply fails the whole run, without findings.
 
-- **Non-destructive, not strictly read-only.** The conditions can only keep or remove normal results. There is no `UNION`, comment, second statement or data extraction. However, the database error of request 5 is expected to mark Juice Shop's "Error Handling" challenge as solved. That state belongs to the running container.
+- **Non-destructive, not strictly read-only.** The conditions can only keep or remove normal results. There is no `UNION`, comment, second statement or data extraction. However, the database error of request 5 marks Juice Shop's "Error Handling" challenge as solved. That state belongs to the running container.
 - **Stored:** the endpoint, the parameter name and a fixed signal. Replies, error messages and test input are not stored, logged or exported. The approval window and the System page show the input, so that it is known before approval.
 - **Rating:** a confirmed finding is Critical in Sentinel. Its CVSS entry stays "Not scored", because the impact is not tested; see [CVSS.md](CVSS.md).
 - **Scope of the result:** reports list SQL injection in every other input as not evaluated, so no finding does not mean that the application is safe.
 
-The inputs were written from the published source code of Juice Shop 20.5.0. Automated tests run them against that query in an in-memory SQLite table. The format of the real error reply is still an assumption: if it differs, the result is at most potential.
+The inputs were written from the published source code of Juice Shop 20.5.0. Automated tests run them against that query in an in-memory SQLite table. The real error reply of version 20.5.0 was recognized in the [supervised run](#supervised-sql-injection-demonstration-27-december-2026). If an error reply is not recognized, the result is at most potential.
 
 ## Safeguards
 
@@ -153,6 +153,46 @@ These are missing protections, not proof that an attack would succeed.
 
 The evidence files are kept outside this repository.
 
+## Supervised SQL injection demonstration (27 December 2026)
+
+Commit `a5b92ca`, profile `juice-shop-sqli-1`, Juice Shop 20.5.0 from the pinned image, with a separate database. The project owner approved and started one assessment in the dashboard. It completed in about eight seconds, with overall risk **Critical** and three confirmed findings:
+
+| Finding | Confidence | Sentinel severity | CVSS 3.1 |
+| :--- | :--- | :--- | :--- |
+| **SQL injection** (`WEB-SQLI-001`) in `q` of `/rest/products/search` | High | Critical | Not scored |
+| Missing Content-Security-Policy (`WEB-HEADER-002`) | High | High | Not scored |
+| Unencrypted HTTP (`WEB-TRANSPORT-001`) | High | High | 4.8 Medium, scenario-based estimate |
+
+**Evidence for SQL injection**
+
+- The quote caused a SQL syntax error that Sentinel recognized (status 500).
+- In both pairs, the true condition returned the normal results and the false one returned none.
+- CVSS is "Not scored", because the run did not establish what data could be read, changed or deleted.
+
+**Requests:** exactly nine were forwarded to Juice Shop, in the [documented order](#sql-injection-profile), and none was refused. Juice Shop's access log agrees; it does not record `GET /`.
+
+**Checks afterwards**
+
+- The findings list, the report and both exports agreed.
+- No test input, SQL error text or product name was found in the demonstration database, the reports or the backend log.
+- The two existing project databases were byte-for-byte unchanged.
+- The servers of the demonstration were stopped, and its containers and networks were removed.
+
+**Protection added by the temporary environment, not by Sentinel**
+
+These two controls are not permanent Sentinel features. Sentinel's own protections are listed under [Safeguards](#safeguards).
+
+- **Nine requests:** a small relay on `127.0.0.1:3000` was set to refuse a tenth request. None was sent. Sentinel's own general limit remains 10.
+- **Network isolation:** Juice Shop ran on an internal Docker network without a route to the internet. The Docker command in this document does not provide that.
+
+**What this does not show**
+
+- The result applies only to this input of this version of one deliberately vulnerable application. It says nothing about other websites or general detection accuracy.
+- XSS and SQL injection in other inputs were not evaluated.
+- The impact of the SQL injection was not tested. Sentinel did not retain the exact error text; it was retained in the private Juice Shop console log.
+
+The evidence files are kept outside this repository.
+
 ## Database change
 
 Migration `0004_execution_mode` adds `execution_mode`, `lab_profile` and `target_version` to `assessments`. Existing rows become `simulated`, which is correct because no other transport existed.
@@ -168,7 +208,7 @@ The backend code now needs these columns. For an existing database: stop the bac
 - **Refused approvals:** the backend returns a code for each cause (missing, expired, already used, another run active, wrong address, lab off). The dashboard explains each one. A new approval always needs a new tick.
 - **Reports:** show the mode notice, the application version and the checks that were not evaluated.
 
-The images in `screenshots/local-lab/` show an in-memory stand-in for Juice Shop (version "0.0.0"), not results of the real application or of the demonstration above.
+The images in `screenshots/local-lab/` show an in-memory stand-in for Juice Shop (version "0.0.0"), not results of the real application or of the demonstrations above.
 
 Closing the dialog after approving does not withdraw the approval. It ends by itself after five minutes, on a restart, or when used.
 
@@ -178,4 +218,4 @@ Closing the dialog after approving does not withdraw the approval. It ends by it
 - Another program listening on the configured port would receive one harmless GET request before the identity check stops the run. A program that imitates Juice Shop 20.5.0 would also receive the test input.
 - The SQL injection profile tests one known input of one version. It says nothing about other inputs, applications or general accuracy.
 - A SQL injection finding names the search endpoint as its affected component, but its target path is `/`, the path of the assessment.
-- Real connections, a real timeout and the real replies of Juice Shop were seen only in the four runs above. The refusal of a second run, a failed close and most other failures are checked with mock HTTP only.
+- Real connections, a real timeout and the real replies of Juice Shop were seen only in the five runs above. The refusal of a second run, a failed close and most other failures are checked with mock HTTP only.
