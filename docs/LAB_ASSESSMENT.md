@@ -2,7 +2,9 @@
 
 Lab mode lets Sentinel read two public pages of one deliberately vulnerable application on this computer. It is **off by default**. Every other assessment stays simulated.
 
-**Status:** the backend and the [dashboard](#dashboard) are implemented and tested with mock HTTP only. Lab mode has never contacted a running application. Keep it off until a supervised first run against Juice Shop has been approved and recorded.
+**Status:** the backend and the [dashboard](#dashboard) are implemented. The automated tests use mock HTTP only. On 27 December 2026, lab mode was also used in a [supervised demonstration](#supervised-demonstration-27-december-2026) against OWASP Juice Shop 20.5.0. Keep it off except for a supervised run.
+
+This is a demonstration on one deliberately vulnerable application. It does not show that Sentinel is ready for production or how accurate it is on other websites.
 
 ## What a lab run does
 
@@ -29,17 +31,18 @@ Nothing else is requested. The two paths are fixed in `backend/app/lab_profile.p
 
 `DestinationSafetyPolicy` is unchanged and still refuses loopback addresses for every other assessment.
 
-## Preparing Juice Shop (not executed yet)
+## Preparing Juice Shop
 
 Checked on 27 December 2026 against the publisher's release page, Docker Hub and source code:
 
 - **Version:** `v20.5.0`, released 28 November 2026.
 - **Image:** `bkimminich/juice-shop@sha256:c9fee339f833aafdcd7da115c9b99409f2766de5e2882f0267838efafbfedd09` (amd64 and arm64). Compare the digest with Docker Hub again before pulling.
-- **Requires:** Docker Desktop, which is not installed on the development computer.
+- **Requires:** Docker Desktop. The demonstration used Docker Engine 29.10.2 with WSL 2.
+- **Outgoing connections:** the container can reach the internet. At startup, Juice Shop itself checked `https://www.alchemy.com/` for one of its own challenges.
 
 > **Do not start Juice Shop directly with Node.js.** It sets no bind address, so other devices on the network could reach it. The `127.0.0.1:` part of the Docker command below prevents this.
 
-After separate approval:
+Each session needs separate approval:
 
 ```powershell
 docker pull bkimminich/juice-shop@sha256:c9fee339f833aafdcd7da115c9b99409f2766de5e2882f0267838efafbfedd09
@@ -54,7 +57,7 @@ docker stop sentinel-lab
 
 Do not add Juice Shop to Sentinel's `docker-compose.yml`, and do not mount folders into it.
 
-## Running Sentinel with the lab (not executed yet)
+## Running Sentinel with the lab
 
 Use a separate database, from `backend/` with the virtual environment active:
 
@@ -82,9 +85,40 @@ The same steps work through the API: `POST /api/assessments/{id}/lab-approval` w
 }
 ```
 
-Expected, but not yet observed: confirmed findings for missing HTTPS and for the missing Content-Security-Policy.
-
 The Docker Compose stack does not support lab mode, because `127.0.0.1` inside its container is the container itself.
+
+## Supervised demonstration (27 December 2026)
+
+Commit `619ab03`, Juice Shop 20.5.0 from the pinned image, published on `127.0.0.1:3000` only, with a separate database. The project owner approved and started each of the four assessments in the dashboard.
+
+| Run | Purpose | Result | HTTP requests by Sentinel |
+| :--- | :--- | :--- | :--- |
+| 1 | Complete assessment | **Demonstrated.** Completed with two confirmed findings. | 2 |
+| 2 | Stop a run | **Demonstrated.** Ended as `cancelled`, with no request after the stop and no findings. | 1 |
+| 3 | Refuse a second run while one is active | **Not demonstrated.** It was started about six seconds after run 2 had ended, so the start was correctly accepted. Juice Shop was still paused, and the run failed as `lab_unreachable`. | 1 |
+| 4 | Application not running | **Demonstrated.** Failed as `lab_unreachable`, with no findings. | 0 (one connection attempt) |
+
+Findings of run 1, both rated High by Sentinel's fixed rules:
+
+- **Missing Content-Security-Policy** (`WEB-HEADER-002`): the header was not in the response to `GET /`.
+- **Unencrypted HTTP** (`WEB-TRANSPORT-001`): the target address uses HTTP. This was expected, because the lab address is always HTTP.
+
+These are missing protections, not proof that an attack would succeed.
+
+**What this does not show**
+
+- **SQL injection and XSS were not tested.** No test input was sent, and the reports list both as not evaluated.
+- The `lab_busy` refusal of a second run is verified by automated tests only.
+- One completed run on one application says nothing about accuracy elsewhere.
+
+**Limits of the evidence**
+
+- Juice Shop's access log confirms the first request of run 1 and the requests of runs 2 and 3. It does not record page loads, so the second request of run 1 (`GET /`) is known only because the run cannot complete without it.
+- The connections of run 1 were not captured. For runs 2 to 4, only connections to port 3000 were sampled. Those from Sentinel all went to `127.0.0.1`, never two at once.
+- A stop cannot recall a request that was already delivered. Juice Shop answered the requests of runs 2 and 3 after it was resumed, when Sentinel had already disconnected.
+- The access log also contains 22 requests from a browser, made before run 1. They were not sent by Sentinel.
+
+The evidence files are kept outside this repository.
 
 ## Database change
 
@@ -101,7 +135,7 @@ The backend code now needs these columns. For an existing database: stop the bac
 - **Refused approvals:** the backend returns a code for each cause (missing, expired, already used, another run active, wrong address, lab off). The dashboard explains each one. A new approval always needs a new tick.
 - **Reports:** show the mode notice, the application version and the checks that were not evaluated.
 
-The images in `screenshots/local-lab/` show an in-memory stand-in for Juice Shop (version "0.0.0"), not results of the real application.
+The images in `screenshots/local-lab/` show an in-memory stand-in for Juice Shop (version "0.0.0"), not results of the real application or of the demonstration above.
 
 Closing the dialog after approving does not withdraw the approval. It ends by itself after five minutes, on a restart, or when used.
 
@@ -109,4 +143,4 @@ Closing the dialog after approving does not withdraw the approval. It ends by it
 
 - There are no user accounts. An approval records intent, not identity: any program on this computer can send one.
 - Another program listening on the configured port would receive one harmless GET request before the identity check stops the run.
-- Checked with mock HTTP only: the reported address of a real connection, real timeouts and the real replies of Juice Shop.
+- Real connections, a real timeout and the real replies of Juice Shop were seen only in the four runs above. The refusal of a second run, a failed close and most other failures are checked with mock HTTP only.
