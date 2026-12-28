@@ -36,6 +36,7 @@ from app.models import (
     VulnerabilityFindingRecord,
     utc_now,
 )
+from app.reconnaissance.browser_transport import BrowserXssProbe
 from app.reconnaissance.contracts import MAX_LAB_REQUESTS, ReconErrorCode
 from app.reporting import (
     AssessmentInProgressError,
@@ -505,6 +506,11 @@ def _start_lab_assessment(
     )
     if status != "pending":
         raise _lab_refusal(LabRefusal.APPROVAL_USED)
+    # The browser profile needs an optional runtime. Check it before consuming the
+    # one-use approval, so an absent browser refuses cleanly and the approval survives
+    # for a later retry instead of being spent on a run that cannot observe anything.
+    if lab.profile.browser_xss is not None and not BrowserXssProbe.is_available():
+        raise _lab_refusal(LabRefusal.BROWSER_UNAVAILABLE)
     try:
         lab.consume(assessment_id)
     except LabApprovalError as exc:

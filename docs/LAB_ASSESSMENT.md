@@ -48,11 +48,19 @@ The inputs were written from the published source code of Juice Shop 20.5.0. Aut
 
 ## Cross-site scripting
 
-Simulated XSS detection is implemented (`WEB-XSS-001`), from hand-written synthetic pages; it measures no real site. **Live reflected XSS is not evaluated.** Sentinel speaks HTTP only and runs no browser-side JavaScript, so it cannot observe a sink that executes in the browser.
+Simulated XSS detection is implemented (`WEB-XSS-001`), from hand-written synthetic pages; it measures no real site. Juice Shop's reflected and "local" XSS render client-side in the Angular app (DOM sinks), so an HTTP-only client cannot confirm them: reflection in a response is not the same as executable XSS.
 
-A source review of Juice Shop 20.5.0 found no scenario an HTTP-only client could confirm: its reflected and "local" XSS render client-side in the Angular app (DOM sinks), and the one unauthenticated server-rendered HTML reflection, the Express error page, is HTML-escaped by `errorhandler`. Reflection is not the same as executable XSS.
+### Browser profile (optional, not yet run live)
 
-**Not evaluated does not mean safe.** It means Sentinel did not and could not test it; the application may still be vulnerable.
+A third profile, `LAB_PROFILE=juice-shop-xss-1`, observes one such DOM XSS **in a real headless browser** instead of over HTTP. It navigates Chromium to the search route with one fixed payload whose code, if the application renders it as live markup, calls a binding that returns this run's random marker. A finding is confirmed only when that marker comes back from the authorized page's own top frame — execution, not mere reflection.
+
+This capability is **optional and off by default**. Its browser runtime is not part of the normal install, the Docker image or CI; an operator opts in locally with `pip install -r backend/requirements-browser.txt` and `python -m playwright install chromium`. When the runtime is absent, the profile refuses cleanly and every other mode is unaffected.
+
+The browser is confined to the one authorized loopback origin by several independent layers (a Chromium resolver block, proxies disabled, service workers blocked, and request interception that aborts any navigation, redirect or subresource outside the origin). None of these is treated as an absolute sandbox; run it only on a trusted, isolated machine.
+
+**Status:** implemented with mock-driven tests, and the browser runtime has been installed and launch-verified offline (headless Chromium opened an empty local `about:blank` page and tore down cleanly, contacting no target). It has **not yet been run against a live Juice Shop** — that supervised execution is a separate, explicitly authorized step. Versions verified in that offline setup: Python 3.11.9, Playwright 1.66.1, Chrome Headless Shell 161.0.8219.4 (Playwright chromium build 1260).
+
+**Not evaluated does not mean safe, and a not-yet-run capability proves nothing.** The application may still be vulnerable.
 
 ## Safeguards
 

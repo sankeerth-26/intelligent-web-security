@@ -9,8 +9,10 @@ from app.lab import (
     LabAuthorizationSession,
     LabDestinationPolicy,
 )
+from app.browser_probes import BrowserXssObservation
 from app.lab_probes import LabSqlObservation
 
+from .browser_transport import BrowserXssProbe
 from .contracts import ReconnaissanceRequest
 from .executor import ReconnaissanceExecutor, _Stage2AReconExecutor
 from .lab_transport import LabHttpTransport, LabRun
@@ -39,8 +41,10 @@ class LabReconnaissanceExecutor(ReconnaissanceExecutor):
         session: LabAuthorizationSession,
         *,
         grant_provider: AssessmentGrantProvider,
+        browser: BrowserXssProbe | None = None,
+        run_marker: str | None = None,
     ) -> None:
-        self._run = LabRun(transport, session)
+        self._run = LabRun(transport, session, browser=browser, run_marker=run_marker)
         super().__init__(
             self._run,
             grant_provider=grant_provider,
@@ -54,6 +58,10 @@ class LabReconnaissanceExecutor(ReconnaissanceExecutor):
         It is kept apart from ``probe_evidence``, which is for synthetic pages only.
         """
         return self._run.sql_observation
+
+    def xss_observation(self) -> BrowserXssObservation | None:
+        """The result of the browser XSS test, or None if it did not run."""
+        return self._run.xss_observation
 
     def _create_adapter(self, request: ReconnaissanceRequest) -> _LabRequestExecutor:
         return _LabRequestExecutor(request, self._transport, request.limits)

@@ -14,9 +14,12 @@ from dataclasses import dataclass, field
 import logging
 from typing import Any
 
+from typing import TYPE_CHECKING
+
 import httpcore
 import httpx
 
+from app.browser_probes import BrowserXssObservation
 from app.execution.target import NormalizedTarget
 from app.lab import LAB_HOST, LabAuthorizationSession, LabOrigin
 from app.lab_probes import (
@@ -35,6 +38,9 @@ from .contracts import (
     ReconnaissanceTransportError,
     TransportResponse,
 )
+
+if TYPE_CHECKING:
+    from app.reconnaissance.browser_transport import BrowserXssProbe
 
 REQUEST_TIMEOUT_SECONDS = 5.0
 PAUSE_SECONDS = 0.1
@@ -232,13 +238,18 @@ class LabRun:
         session: LabAuthorizationSession,
         *,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        browser: "BrowserXssProbe | None" = None,
+        run_marker: str | None = None,
     ) -> None:
         self._transport = transport
         self._session = session
         self._sleep = sleep
+        self._browser = browser
+        self._run_marker = run_marker
         self.target_version: str | None = None
         # Stays None unless the whole test ran or was found impossible.
         self.sql_observation: LabSqlObservation | None = None
+        self.xss_observation: BrowserXssObservation | None = None
 
     @property
     def request_count(self) -> int:
@@ -269,6 +280,12 @@ class LabRun:
         if profile.sql_injection is not None:
             self.sql_observation = await self._test_sql_injection(
                 profile.sql_injection, max_response_bytes
+            )
+        if profile.browser_xss is not None and self._browser is not None:
+            # Only after the application is recognized may the browser check run, against
+            # the same authorized origin and within the same one-use approval.
+            self.xss_observation = await self._browser.observe(
+                self._session, profile.browser_xss, run_marker=self._run_marker or ""
             )
         return TransportResponse(
             status_code=page.status_code,

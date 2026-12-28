@@ -51,6 +51,7 @@ class LabRefusal(StrEnum):
     APPROVAL_EXPIRED = "approval_expired"
     APPROVAL_USED = "approval_already_used"
     BUSY = "lab_busy"
+    BROWSER_UNAVAILABLE = "lab_browser_unavailable"
 
 
 REFUSAL_MESSAGES = {
@@ -62,6 +63,9 @@ REFUSAL_MESSAGES = {
     LabRefusal.APPROVAL_EXPIRED: "The approval has expired",
     LabRefusal.APPROVAL_USED: "This assessment was already started, so its approval is used",
     LabRefusal.BUSY: "Another local lab assessment is running or still stopping",
+    LabRefusal.BROWSER_UNAVAILABLE: (
+        "The local lab browser capability is not installed on this computer"
+    ),
 }
 
 

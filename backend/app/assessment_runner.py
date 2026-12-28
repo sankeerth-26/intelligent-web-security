@@ -7,6 +7,7 @@ deterministic finding persistence, and robust status transitions for assessments
 from __future__ import annotations
 
 import json
+import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -29,6 +30,7 @@ from app.reconnaissance.contracts import (
     RequestLimits,
     TransportResponse,
 )
+from app.reconnaissance.browser_transport import BrowserXssProbe, XssDriver
 from app.reconnaissance.executor import ReconnaissanceExecutor
 from app.reconnaissance.lab_executor import LabReconnaissanceExecutor
 from app.reconnaissance.lab_transport import LabHttpTransport
@@ -38,6 +40,7 @@ from app.vulnerability_detection import (
     DEFAULT_RULES,
     SIMULATION_RULES,
     LabSqli001Rule,
+    LabXss001Rule,
     VulnerabilityDetector,
 )
 from app.vulnerability_service import ServiceOutcome
@@ -142,11 +145,13 @@ class AssessmentRunner:
         timeout_seconds: float = 30.0,
         lab_registry: LabAuthorizationRegistry | None = None,
         lab_transport: LabHttpTransport | None = None,
+        lab_browser_probe: BrowserXssProbe | None = None,
     ) -> None:
         if (lab_registry is None) != (lab_transport is None):
             raise ValueError("Lab mode needs both a registry and a transport.")
         self.lab_registry = lab_registry
         self._lab_transport = lab_transport
+        self._lab_browser_probe = lab_browser_probe
         self._session_factory = session_factory
         self._pipeline = pipeline
         self._pipeline_factory = pipeline_factory
@@ -191,15 +196,21 @@ class AssessmentRunner:
     def _lab_pipeline(
         self, session: Session, lab_session: LabAuthorizationSession
     ) -> SecurityPipeline:
+        # A fresh per-run marker ties any browser-confirmed execution to this run.
+        run_marker = secrets.token_hex(16)
         executor = LabReconnaissanceExecutor(
             self._lab_transport,
             lab_session,
             grant_provider=AssessmentGrantProvider(session, self.lab_registry),
+            browser=self._lab_browser_probe,
+            run_marker=run_marker,
         )
         # Never SIMULATION_RULES: those SQL injection and XSS rules read synthetic pages.
         rules = DEFAULT_RULES
         if lab_session.profile.sql_injection is not None:
             rules = (*rules, LabSqli001Rule(executor.sql_observation))
+        if lab_session.profile.browser_xss is not None:
+            rules = (*rules, LabXss001Rule(executor.xss_observation))
         return SecurityPipeline(executor, detector=VulnerabilityDetector(rules))
 
     async def _run_assessment(
@@ -486,6 +497,7 @@ def create_default_assessment_runner(
     lab_target_origin: str | None = None,
     lab_profile: str = DEFAULT_LAB_PROFILE,
     lab_http_transport: httpx.AsyncBaseTransport | None = None,
+    lab_browser_driver: XssDriver | None = None,
 ) -> AssessmentRunner:
     """Factory creating a fully wired AssessmentRunner with standard offline pipeline.
 
@@ -533,13 +545,16 @@ def create_default_assessment_runner(
         )
         return SecurityPipeline(executor, detector=detector)
 
-    lab_registry = lab_transport = None
+    lab_registry = lab_transport = lab_browser_probe = None
     if lab_target_origin is not None:
         origin = LabOrigin.parse(lab_target_origin)
         lab_registry = LabAuthorizationRegistry(
             origin, LAB_PROFILES[lab_profile], session_factory
         )
         lab_transport = LabHttpTransport(origin, http_transport=lab_http_transport)
+        # The browser probe is always wired when the lab is enabled; it imports
+        # Playwright lazily and refuses cleanly if the browser runtime is absent.
+        lab_browser_probe = BrowserXssProbe(driver=lab_browser_driver)
 
     return AssessmentRunner(
         session_factory=session_factory,
@@ -552,4 +567,5 @@ def create_default_assessment_runner(
         timeout_seconds=timeout_seconds,
         lab_registry=lab_registry,
         lab_transport=lab_transport,
+        lab_browser_probe=lab_browser_probe,
     )

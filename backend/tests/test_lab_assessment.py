@@ -27,6 +27,7 @@ from app.assessment_runner import (
 from app.database import Base, get_db
 from app.main import app, get_assessment_runner
 from app.models import Assessment, utc_now
+from app.reconnaissance.browser_transport import BrowserXssProbe
 from app.reconnaissance.transport import FakeReconnaissanceTransport
 from lab_support import (
     BODY_SECRET,
@@ -726,3 +727,68 @@ def test_a_stop_signal_ends_a_run_before_the_server_exits(api, monkeypatch):
     assert api.lab.paths == [VERSION_PATH]
     result = api.get(assessment_id).json()
     assert (result["status"], result["error_code"]) == ("failed", "cancelled")
+
+
+# --- browser XSS profile: capability pre-flight --------------------------------------
+
+
+def _code(response):
+    return response.json()["detail"]["code"]
+
+
+def test_browser_profile_refuses_when_runtime_absent(api, monkeypatch):
+    # The browser profile is selected but the optional runtime is missing.
+    api.use_runner(lab_profile="juice-shop-xss-1")
+    monkeypatch.setattr(BrowserXssProbe, "is_available", staticmethod(lambda: False))
+    assessment_id = api.create()
+    assert api.approve(assessment_id).status_code == 201
+
+    response = api.start(assessment_id)
+    assert response.status_code == 409
+    assert _code(response) == "lab_browser_unavailable"
+
+    # No run started, and the one-use approval was NOT consumed.
+    assert api.get(assessment_id).json()["status"] == "pending"
+    assert api.lab.requests == []
+    registry = api.runner.lab_registry
+    assert assessment_id in registry._approvals  # approval preserved for a later retry
+    assert registry.session_for(assessment_id) is None  # no session was opened
+
+
+def test_browser_refusal_keeps_earlier_refusals_ahead_of_it(api, monkeypatch):
+    # The pre-flight sits after the existing checks: configuration and already-started
+    # both still win, so the new refusal never masks them.
+    api.use_runner(lab_profile="juice-shop-xss-1")
+    monkeypatch.setattr(BrowserXssProbe, "is_available", staticmethod(lambda: False))
+
+    # Already-started (non-pending) still reports its own code, not the browser one.
+    started = api.create()
+    api.approve(started)
+    with api.sessions() as s:
+        s.get(Assessment, started).status = "completed"
+        s.commit()
+    assert _code(api.start(started)) == "approval_already_used"
+
+    # Lab not configured still wins over the browser pre-flight.
+    pending = api.create()
+    api.approve(pending)
+    api.use_runner(None)
+    assert _code(api.start(pending)) == "lab_not_configured"
+    assert api.lab.requests == []
+
+
+def test_non_browser_profiles_unaffected_when_runtime_absent(api, monkeypatch):
+    # With the browser runtime reported absent, the default (non-browser) profile is
+    # untouched: it approves, starts and completes exactly as before.
+    monkeypatch.setattr(BrowserXssProbe, "is_available", staticmethod(lambda: False))
+    result = api.run()
+    assert result["status"] == "completed"
+    assert result["execution_mode"] == "local_lab"
+    assert result["lab_profile"] == "juice-shop-1"
+
+
+def test_simulated_assessments_unaffected_when_runtime_absent(api, monkeypatch):
+    monkeypatch.setattr(BrowserXssProbe, "is_available", staticmethod(lambda: False))
+    simulated = api.run(SIMULATED_URL)
+    assert simulated["status"] == "completed"
+    assert simulated["execution_mode"] == "simulated"

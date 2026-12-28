@@ -21,6 +21,14 @@ _PARAMETER = re.compile(r"[a-z]{1,20}")
 # Such a comparison can only keep or remove results of the normal search. Nothing else
 # fits: no UNION, comment, second statement, function or name of a table.
 _SEARCH_INPUT = re.compile(r"[a-z]{1,20}(?:'|%' AND '[0-9]%'='[0-9])?")
+# A single-page-application hash route, e.g. "#/search". No query, no input here.
+_ROUTE = re.compile(r"#/[a-z]{1,40}(?:/[a-z]{1,40})*")
+# The one fixed XSS payload: an iframe whose javascript: URL calls our own binding with
+# this run's marker. ``{marker}`` is the only placeholder and is filled with a hex nonce
+# that this code generates, never with any external input.
+_XSS_PAYLOAD = (
+    "<iframe src=\"javascript:window.__xssSentinel('{marker}')\"></iframe>"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +83,37 @@ class SqlInjectionTest:
 
 
 @dataclass(frozen=True, slots=True)
+class BrowserXssTest:
+    """One fixed browser-observed XSS check.
+
+    The check navigates a headless browser to ``route`` with the fixed ``payload`` in
+    ``parameter`` and confirms the finding only if the payload's code executes and calls
+    our binding with this run's marker. ``route`` and ``payload`` are code, never input.
+    """
+
+    route: str
+    parameter: str
+    sink: str
+    payload: str = _XSS_PAYLOAD
+
+    def __post_init__(self) -> None:
+        if not _ROUTE.fullmatch(self.route):
+            raise ValueError("A browser XSS route must be a plain SPA hash route.")
+        if not _PARAMETER.fullmatch(self.parameter):
+            raise ValueError("A browser XSS parameter must be a plain word.")
+        if not _PARAMETER.fullmatch(self.sink):
+            raise ValueError("A browser XSS sink name must be a plain word.")
+        if self.payload != _XSS_PAYLOAD:
+            raise ValueError("A browser XSS payload is fixed and cannot be changed.")
+
+    def render(self, marker: str) -> str:
+        """The payload with this run's marker. ``marker`` must be a hex nonce."""
+        if not re.fullmatch(r"[0-9a-f]{8,64}", marker):
+            raise ValueError("A browser XSS marker must be a hex nonce.")
+        return self.payload.format(marker=marker)
+
+
+@dataclass(frozen=True, slots=True)
 class LabProfile:
     """The complete list of requests for one application.
 
@@ -91,9 +130,12 @@ class LabProfile:
     read_version: Callable[[bytes], str | None]
     supported_versions: frozenset[str] | None = None
     sql_injection: SqlInjectionTest | None = None
+    browser_xss: BrowserXssTest | None = None
 
     def __post_init__(self) -> None:
-        if self.sql_injection is not None and not self.supported_versions:
+        if (
+            self.sql_injection is not None or self.browser_xss is not None
+        ) and not self.supported_versions:
             raise ValueError("A profile with test input must name supported versions.")
 
     @property
@@ -157,5 +199,18 @@ JUICE_SHOP_SQLI = replace(
     ),
 )
 
+# Written from the behaviour of Juice Shop v20.5.0's client-side search, whose DOM XSS
+# is only observable in a browser; see docs/LAB_ASSESSMENT.md. The payload runs only if
+# the application renders it as live markup, and it calls our own binding, nothing else.
+JUICE_SHOP_XSS = replace(
+    JUICE_SHOP,
+    profile_id="juice-shop-xss-1",
+    supported_versions=frozenset({"20.5.0"}),
+    browser_xss=BrowserXssTest(route="#/search", parameter="q", sink="search"),
+)
+
 DEFAULT_LAB_PROFILE = JUICE_SHOP.profile_id
-LAB_PROFILES = {profile.profile_id: profile for profile in (JUICE_SHOP, JUICE_SHOP_SQLI)}
+LAB_PROFILES = {
+    profile.profile_id: profile
+    for profile in (JUICE_SHOP, JUICE_SHOP_SQLI, JUICE_SHOP_XSS)
+}

@@ -1,0 +1,14 @@
+# Optional: the headless-browser capability for the local lab XSS profile
+# (juice-shop-xss-1). NOT installed by requirements.txt, requirements-dev.txt, the
+# Docker image or CI. Install only on a supervised local machine that runs the lab:
+#
+#     python -m pip install -r backend/requirements-browser.txt
+#     python -m playwright install chromium
+#
+# Tested on a supervised local machine (offline launch verification, no live target):
+#   Python: 3.11.9
+#   Playwright: 1.66.1 (resolved from the constraint below)
+#   Chromium: Chrome Headless Shell 161.0.8219.4 (Playwright chromium build 1260)
+# The constraint is kept as a range per the repo convention; the versions above are the
+# exact ones verified, not a pin.
+playwright>=1.48,<2.0
