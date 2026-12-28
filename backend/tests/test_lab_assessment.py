@@ -792,3 +792,62 @@ def test_simulated_assessments_unaffected_when_runtime_absent(api, monkeypatch):
     simulated = api.run(SIMULATED_URL)
     assert simulated["status"] == "completed"
     assert simulated["execution_mode"] == "simulated"
+
+
+# --- browser XSS profile: report accuracy (not_evaluated) ---------------------------
+
+
+from app.execution_mode import checks_not_evaluated  # noqa: E402
+from app.reconnaissance.browser_transport import DriveResult  # noqa: E402
+
+
+def test_checks_not_evaluated_distinguishes_browser_run_from_unconfigured():
+    # 1. XSS profile, rules ran -> browser XSS WAS evaluated (narrow scope), not blanket.
+    xss = checks_not_evaluated("local_lab", rules_ran=True, lab_profile="juice-shop-xss-1")
+    assert not any("needs a browser" in line for line in xss)
+    assert any("cross-site scripting in any input other than q of #/search" == line for line in xss)
+    assert "SQL injection (no test input is sent)" in xss  # no SQLi test in this profile
+
+    # 3. HTTP-only default profile -> XSS still not evaluated (unchanged).
+    default = checks_not_evaluated("local_lab", rules_ran=True, lab_profile="juice-shop-1")
+    assert any("needs a browser" in line for line in default)
+
+    # HTTP-only SQLi profile -> SQLi narrowed, XSS still not evaluated (unchanged).
+    sqli = checks_not_evaluated("local_lab", rules_ran=True, lab_profile="juice-shop-sqli-1")
+    assert any("needs a browser" in line for line in sqli)
+    assert any(line.startswith("SQL injection in any input other than") for line in sqli)
+
+    # 2. Rules did not run (browser unavailable/failed) -> never claims XSS evaluated.
+    not_ran = checks_not_evaluated("local_lab", rules_ran=False, lab_profile="juice-shop-xss-1")
+    assert not_ran == ("all security checks (the rules did not run)",)
+
+    # Simulated mode -> unchanged (empty).
+    assert checks_not_evaluated("simulated", rules_ran=True, lab_profile=None) == ()
+
+
+def test_browser_profile_report_marks_xss_evaluated_without_a_real_browser(api, monkeypatch):
+    # Force the capability gate open and inject a fake confirmed browser result, so the
+    # full report path runs deterministically (no real Chromium, no live target).
+    monkeypatch.setattr(BrowserXssProbe, "is_available", staticmethod(lambda: True))
+    api.lab.replies[VERSION_PATH] = lambda: version_reply("20.5.0")
+
+    async def fake_driver(origin, test, marker, timeout):
+        return DriveResult(executed=True, returned_marker=marker, frame_authorized=True)
+
+    api.use_runner(lab_profile="juice-shop-xss-1", lab_browser_driver=fake_driver)
+    result = api.run()
+    assert (result["lab_profile"], result["target_version"]) == ("juice-shop-xss-1", "20.5.0")
+
+    report = api.get(result["id"], "/report").json()
+    ne = report["not_evaluated"]
+    assert not any("needs a browser" in x for x in ne)  # no longer falsely unevaluated
+    assert any("cross-site scripting in any input other than q of #/search" == x for x in ne)
+    assert "browser-based XSS" not in report["summary"]["risk_description"]
+
+    findings = api.get(result["id"], "/findings").json()
+    xss = [f for f in findings if f["rule_id"] == "WEB-XSS-001"]
+    assert xss and xss[0]["status"] == "confirmed_observation"  # finding unchanged
+
+    md = api.get(result["id"], "/report/export?format=markdown").text
+    assert "needs a browser" not in md
+    assert "any input other than q of #/search" in md
