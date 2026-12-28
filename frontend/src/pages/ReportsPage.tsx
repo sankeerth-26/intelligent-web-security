@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
-import { getAllAssessments, getAssessmentReport, getTargets } from '../api'
+import { deleteAssessment, getAllAssessments, getAssessmentReport, getTargets } from '../api'
+import { ConfirmDialog } from '../ConfirmDialog'
 import {
   EmptyState,
   ErrorNotice,
@@ -109,6 +110,7 @@ function ReportList() {
 function ReportDetail({ assessmentId }: { assessmentId: number }) {
   const load = useCallback(() => getAssessmentReport(assessmentId), [assessmentId])
   const { data, error, reload } = useLoad(load)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
 
   return (
     <>
@@ -122,7 +124,20 @@ function ReportDetail({ assessmentId }: { assessmentId: number }) {
       </PageHeader>
       {error && <ErrorNotice message={error} onRetry={() => void reload()} />}
       {!data && !error && <p className="state-message">Loading report…</p>}
-      {data && <ReportView report={data} />}
+      {data && <ReportView report={data} onDelete={() => setConfirmingDelete(true)} />}
+      {confirmingDelete && (
+        <ConfirmDialog
+          title={`Delete assessment #${assessmentId}?`}
+          message="This permanently removes the assessment, its findings and its report. This cannot be undone."
+          confirmLabel="Delete assessment"
+          onConfirm={async () => {
+            await deleteAssessment(assessmentId)
+            // The report is gone; return to the list.
+            window.location.hash = '#/reports'
+          }}
+          onClose={() => setConfirmingDelete(false)}
+        />
+      )}
     </>
   )
 }

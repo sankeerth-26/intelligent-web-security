@@ -21,9 +21,18 @@ export const classificationLabels: Record<FindingClassification, string> = {
 
 export type Mode = 'simulated' | 'local_lab' | 'unknown'
 
+// Presentation labels for the execution mode. The stored values stay 'simulated'/'local_lab';
+// only what the operator sees is renamed (simulated → Current, local_lab → Local).
 export const modeLabels: Record<Mode, string> = {
-  simulated: 'Simulated',
-  local_lab: 'Local lab assessment',
+  simulated: 'Current',
+  local_lab: 'Local',
+  unknown: 'Unknown mode',
+}
+
+/** Short labels for the on-screen mode badge; kept in step with the full labels above. */
+export const modeBadgeLabels: Record<Mode, string> = {
+  simulated: 'Current',
+  local_lab: 'Local',
   unknown: 'Unknown mode',
 }
 
@@ -33,12 +42,12 @@ export function modeOf(item: { execution_mode: string }): Mode {
   return value === 'simulated' || value === 'local_lab' ? value : 'unknown'
 }
 
-/** For example "3 simulated, 1 local lab". */
+/** For example "3 current, 1 local". */
 export function modeCounts(items: { execution_mode: string }[]): string {
   const count = (mode: Mode) => items.filter((item) => modeOf(item) === mode).length
   const unknown = count('unknown')
   return (
-    `${count('simulated')} simulated, ${count('local_lab')} local lab` +
+    `${count('simulated')} current, ${count('local_lab')} local` +
     (unknown > 0 ? `, ${unknown} unknown mode` : '')
   )
 }

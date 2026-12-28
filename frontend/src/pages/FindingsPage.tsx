@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { getFindings } from '../api'
 import {
   ClassificationBadge,
   CvssDetails,
   EmptyState,
   ErrorNotice,
+  FindingDetail,
+  FindingsCategorySummary,
+  FindingsOverview,
   ModeBadge,
   ModeFilter,
   PageHeader,
@@ -40,6 +43,20 @@ export function FindingsPage() {
       (!severity || (item.severity === severity && item.classification !== 'inconclusive')) &&
       (!targetId || item.target_id === Number(targetId)),
   )
+
+  // An overall-risk figure is only honest when a single target is in view (see item 5).
+  const visibleTargetIds = new Set(visible.map((item) => item.target_id))
+  const singleTargetName = visibleTargetIds.size === 1 ? visible[0].target_name : null
+
+  // Which findings have their full detail expanded (a full-width row below each one).
+  const [expanded, setExpanded] = useState<Set<number>>(new Set())
+  const toggleExpanded = (id: number) =>
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
 
   return (
     <>
@@ -132,6 +149,22 @@ export function FindingsPage() {
           {visible.length === 0 ? (
             <EmptyState title="No matching findings">Change the filters to see more.</EmptyState>
           ) : (
+            <>
+            <FindingsOverview
+              findings={visible}
+              totalRecorded={findings.length}
+              singleTargetName={singleTargetName}
+            />
+
+            <section className="report-section" aria-label="Findings by category">
+              <h4>Findings by category</h4>
+              <p className="field-hint">
+                Recorded findings in view only. An empty category is not a pass; each report shows
+                what that assessment did and did not evaluate.
+              </p>
+              <FindingsCategorySummary findings={visible} />
+            </section>
+
             <section className="panel" aria-label="Findings">
               <div className="table-scroll">
                 <table>
@@ -149,8 +182,11 @@ export function FindingsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {visible.map((item) => (
-                      <tr key={item.id}>
+                    {visible.map((item) => {
+                      const isOpen = expanded.has(item.id)
+                      return (
+                      <Fragment key={item.id}>
+                      <tr>
                         <td className="finding-cell">
                           <strong>{item.title}</strong>
                           <code>{item.rule_id}</code>
@@ -162,6 +198,14 @@ export function FindingsPage() {
                               <strong>Action:</strong> {item.remediation_title}
                             </p>
                           )}
+                          <button
+                            type="button"
+                            className="text-button finding-expand__toggle"
+                            aria-expanded={isOpen}
+                            onClick={() => toggleExpanded(item.id)}
+                          >
+                            {isOpen ? 'Hide full detail' : 'Full detail'}
+                          </button>
                         </td>
                         <td>
                           <ModeBadge item={item} />
@@ -189,11 +233,21 @@ export function FindingsPage() {
                         </td>
                         <td className="nowrap">{formatTimestamp(item.created_at)}</td>
                       </tr>
-                    ))}
+                      {isOpen && (
+                        <tr className="finding-detail-row">
+                          <td colSpan={9}>
+                            <FindingDetail item={item} />
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
             </section>
+            </>
           )}
         </>
       )}

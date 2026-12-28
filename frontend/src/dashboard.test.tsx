@@ -190,7 +190,7 @@ describe('target association', () => {
       id === 1 ? slow.promise : Promise.resolve([assessment(22, 2, 'pending')]),
     )
     open('#/targets')
-    fireEvent.click(await screen.findByRole('button', { name: /Target 2/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Target 2/ }))
     expect(await screen.findByText('Assessment #22')).not.toBeNull()
     await act(async () => slow.resolve([assessment(11, 1, 'pending')]))
     expect(screen.queryByText('Assessment #11')).toBeNull()
@@ -203,7 +203,7 @@ describe('target association', () => {
     open('#/targets')
     await screen.findByText('No assessments yet')
     fireEvent.click(screen.getByRole('button', { name: 'New assessment' }))
-    fireEvent.click(screen.getByRole('button', { name: /Target 2/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Target 2/ }))
     await act(async () => slow.resolve(assessment(77, 1, 'pending')))
     expect(await screen.findByText('No assessments yet')).not.toBeNull()
     expect(screen.queryByText('Assessment #77')).toBeNull()
@@ -217,7 +217,7 @@ describe('target association', () => {
     api.getAssessmentReport.mockReturnValue(slow.promise)
     open('#/targets')
     fireEvent.click(await screen.findByRole('button', { name: 'View report' }))
-    fireEvent.click(screen.getByRole('button', { name: /Target 2/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Target 2/ }))
     await screen.findByText('Assessment #22')
     await act(async () => slow.resolve({ assessment_id: 22 }))
     expect(screen.queryByText('Security Assessment Report')).toBeNull()
@@ -348,7 +348,7 @@ describe('SQL injection and XSS results', () => {
     ]) {
       expect(row?.textContent).toContain(text)
     }
-    expect(within(row as HTMLElement).getByText('Simulated')).not.toBeNull()
+    expect(within(row as HTMLElement).getByText('Current')).not.toBeNull()
   })
 
   it('filters by category', async () => {
@@ -460,8 +460,14 @@ describe('CVSS', () => {
       finding(2, score(0, 'None')),
     ])
     open('#/findings')
-    expect(await screen.findByText(/^10\.0 Critical/)).not.toBeNull()
-    expect(screen.getByText(/^0\.0 None/)).not.toBeNull()
+    // Scope to the CVSS column cells: the overview chart and each row's expandable detail
+    // also print scores, so assert on the column that formats them.
+    const table = await screen.findByRole('table')
+    const scoreCells = within(table)
+      .getAllByRole('cell')
+      .filter((cell) => cell.className.includes('cvss-cell'))
+    expect(scoreCells.some((cell) => /^10\.0 Critical/.test(cell.textContent ?? ''))).toBe(true)
+    expect(scoreCells.some((cell) => /^0\.0 None/.test(cell.textContent ?? ''))).toBe(true)
   })
 
   it('is shown on each finding of a report, and never on the overall risk', async () => {
@@ -539,7 +545,7 @@ describe('dashboard pages', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Target 3' } })
     fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://t3.test/' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save target' }))
-    const created = await screen.findByRole('button', { name: /Target 3/ })
+    const created = await screen.findByRole('button', { name: /^Target 3/ })
     await act(async () => slow.resolve([target(1)]))
     expect(created.isConnected).toBe(true)
     expect(created.getAttribute('aria-pressed')).toBe('true')
@@ -648,16 +654,20 @@ describe('dashboard pages', () => {
     expect(screen.queryByText('Assessment #2')).toBeNull()
   })
 
-  it('states simulated and unavailable capabilities and offers examples', async () => {
+  it('states simulated and unavailable capabilities', async () => {
     open('#/system')
     const row = (await screen.findByText('Live website scanning')).closest('tr')
     expect(row?.textContent).toContain('Not available')
     expect(screen.getByText(/Simulation mode is on for hosts ending in .test/)).not.toBeNull()
-
-    window.location.hash = '#/targets'
-    fireEvent.click(await screen.findByRole('button', { name: 'compliant.test' }))
-    expect((screen.getByLabelText('Base URL') as HTMLInputElement).value).toBe(
-      'https://compliant.test/',
-    )
   })
+
+  it('no longer offers simulated-example shortcuts and uses a neutral placeholder', async () => {
+    // The backend still lists simulation targets; the targets form no longer surfaces them.
+    open('#/targets')
+    const url = (await screen.findByLabelText('Base URL')) as HTMLInputElement
+    expect(screen.queryByText('Use a simulated example:')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'compliant.test' })).toBeNull()
+    expect(url.placeholder).toBe('https://example.com/')
+  })
+
 })

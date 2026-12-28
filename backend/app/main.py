@@ -66,7 +66,7 @@ from app.schemas import (
     TargetCreate,
     TargetRead,
 )
-from app.simulation import SYNTHETIC_SCENARIOS
+from app.simulation import DEMO_SCENARIOS, SYNTHETIC_SCENARIOS
 from app.url_privacy import mask_path, redact_url
 from app.vulnerability_detection import DEFAULT_RULES, SIMULATION_RULES, RuleId
 
@@ -163,7 +163,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=list(settings.cors_allowed_origins),
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -273,7 +273,7 @@ def system_info(runner: RunnerDep = None) -> SystemInfoRead:
         ],
         simulation_targets=[
             SimulationTargetRead(url=s.url, description=s.description)
-            for s in SYNTHETIC_SCENARIOS
+            for s in (*SYNTHETIC_SCENARIOS, *DEMO_SCENARIOS)
         ]
         if simulation_mode
         else [],
@@ -314,6 +314,35 @@ def get_target(
     if target is None:
         raise HTTPException(status_code=404, detail="Target not found")
     return target
+
+
+@app.delete("/api/targets/{target_id}", status_code=204)
+def delete_target(
+    target_id: Annotated[int, Path(gt=0)], session: DbSession
+) -> Response:
+    target = session.get(TargetApplication, target_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Target not found")
+    active = session.scalars(
+        select(Assessment)
+        .where(
+            Assessment.target_application_id == target_id,
+            Assessment.status.in_(("pending", "running")),
+        )
+        .limit(1)
+    ).first()
+    if active is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This target has a pending or running assessment. Wait for it to finish or "
+                "mark it as failed before deleting the target."
+            ),
+        )
+    # Removes only this target and, by ORM cascade, its own assessments and their findings.
+    session.delete(target)
+    session.commit()
+    return Response(status_code=204)
 
 
 @app.post(
@@ -419,6 +448,28 @@ def get_assessment(
     if assessment is None:
         raise HTTPException(status_code=404, detail="Assessment not found")
     return assessment
+
+
+@app.delete("/api/assessments/{assessment_id}", status_code=204)
+def delete_assessment(
+    assessment_id: Annotated[int, Path(gt=0)], session: DbSession
+) -> Response:
+    assessment = session.get(Assessment, assessment_id)
+    if assessment is None:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    if assessment.status in ("pending", "running"):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This assessment is pending or running. Wait for it to finish or mark it as "
+                "failed before deleting it."
+            ),
+        )
+    # Removes this assessment and, by ORM cascade, its own findings; its report is built
+    # on demand, so nothing else is stored to clean up.
+    session.delete(assessment)
+    session.commit()
+    return Response(status_code=204)
 
 
 def transition_assessment(

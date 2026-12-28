@@ -35,9 +35,11 @@ const exportLabels: Record<ExportFormat, string> = {
 export function ReportView({
   report,
   onClose,
+  onDelete,
 }: {
   report: AssessmentReport
   onClose?: () => void
+  onDelete?: () => void
 }) {
   const [exporting, setExporting] = useState<ExportFormat | null>(null)
   const [exportError, setExportError] = useState('')
@@ -90,6 +92,11 @@ export function ReportView({
               {exporting === format ? 'Preparing…' : exportLabels[format]}
             </button>
           ))}
+          {onDelete && (
+            <button className="button button--export button--danger" onClick={onDelete}>
+              Delete assessment
+            </button>
+          )}
           {onClose && (
             <button className="text-button" onClick={onClose}>
               Close

@@ -30,6 +30,19 @@ from app.simulated_probes import (
 RESERVED_SUFFIX = ".test"
 APPROVAL_LIFETIME = timedelta(seconds=60)
 
+# A fixed, explicit allowlist of real demonstration URLs the exhibition may assess
+# in SIMULATED mode only. Like the reserved .test hosts, they are NEVER contacted:
+# every byte comes from the hand-written synthetic fixtures below, served by
+# FakeReconnaissanceTransport. Listing a host here adds no network path whatsoever,
+# and findings produced for it are synthetic and must never be read as real.
+SIMULATED_DEMO_HOSTS = frozenset(
+    {
+        "www.saucedemo.com",
+        "www.dbit.edu.in",
+        "broken-workshop.dequelabs.com",
+    }
+)
+
 
 class _ApprovalStore(Protocol):
     def get(self, approval_id: str) -> ManualApprovalRecord | None: ...
@@ -40,7 +53,9 @@ class _ApprovalStore(Protocol):
 
 
 def is_simulation_host(hostname: str) -> bool:
-    """Return True only for a normalized name below the reserved .test TLD."""
+    """Return True for a reserved .test name or an allowlisted demonstration host."""
+    if hostname in SIMULATED_DEMO_HOSTS:
+        return True
     return hostname.endswith(RESERVED_SUFFIX) and hostname != RESERVED_SUFFIX
 
 
@@ -280,5 +295,71 @@ SYNTHETIC_SCENARIOS: tuple[SyntheticScenario, ...] = (
         description="XSS: the test page is missing. Expected: inconclusive, risk unknown.",
         result=_response(_COMPLIANT_HEADERS),
         probes=_xss_probes(page=None),
+    ),
+)
+
+
+# A combined fixture: a confirmed SQL injection AND a confirmed reflected XSS at once.
+_SQLI_XSS_CONFIRMED = ProbeFixture(
+    sql_injection=(
+        SqlInjectionFixture(
+            parameter="id",
+            baseline=_PRODUCT,
+            baseline_repeat=_PRODUCT,
+            quote_page=_SQL_ERROR,
+            true_page=_PRODUCT,
+            false_page=_NO_PRODUCT,
+        ),
+    ),
+    reflection=(
+        ReflectionFixture(
+            parameter="q", baseline=_SEARCH, page=_search_result(XSS_PROBE_INPUT)
+        ),
+    ),
+)
+
+
+# Repeatable simulated demonstration profiles for three allowlisted real URLs. Each
+# is driven only by a fixed synthetic fixture above, so the same target always yields
+# the same findings and CVSS scores. The site is never contacted; the standing mode
+# notice (see execution_mode.SIMULATION_NOTICE) states this in every report.
+DEMO_SCENARIOS: tuple[SyntheticScenario, ...] = (
+    SyntheticScenario(
+        url="https://www.saucedemo.com/",
+        hostname="www.saucedemo.com",
+        description=(
+            "Simulated demonstration only (the site is never contacted): missing "
+            "security headers and a confirmed reflected XSS in synthetic responses."
+        ),
+        result=_response({}),
+        probes=_xss_probes(page=_search_result(XSS_PROBE_INPUT)),
+    ),
+    SyntheticScenario(
+        url="https://www.dbit.edu.in/",
+        hostname="www.dbit.edu.in",
+        description=(
+            "Simulated demonstration only (the site is never contacted): security "
+            "headers present but ineffective; no injection in synthetic responses."
+        ),
+        result=_response(
+            {
+                "x-content-type-options": "sniff",
+                "content-security-policy": "not-a-directive",
+                "strict-transport-security": "max-age=0",
+                "x-frame-options": "ALLOWALL",
+            }
+        ),
+        probes=_SAFE_PROBES,
+    ),
+    SyntheticScenario(
+        url="https://broken-workshop.dequelabs.com/",
+        hostname="broken-workshop.dequelabs.com",
+        description=(
+            "Simulated demonstration only (the site is never contacted): missing "
+            "security headers with a confirmed SQL injection and a confirmed XSS in "
+            "synthetic responses."
+        ),
+        result=_response({}),
+        probes=_SQLI_XSS_CONFIRMED,
     ),
 )

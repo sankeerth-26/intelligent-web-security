@@ -35,7 +35,7 @@ from app.reconnaissance.executor import ReconnaissanceExecutor
 from app.reconnaissance.lab_executor import LabReconnaissanceExecutor
 from app.reconnaissance.lab_transport import LabHttpTransport
 from app.reconnaissance.transport import FakeReconnaissanceTransport
-from app.simulation import SYNTHETIC_SCENARIOS, SimulationApprovalIssuer
+from app.simulation import DEMO_SCENARIOS, SYNTHETIC_SCENARIOS, SimulationApprovalIssuer
 from app.vulnerability_detection import (
     DEFAULT_RULES,
     SIMULATION_RULES,
@@ -524,12 +524,16 @@ def create_default_assessment_runner(
     transport = FakeReconnaissanceTransport(
         response=default_response,
         scenarios=(
-            {s.hostname: s.result for s in SYNTHETIC_SCENARIOS}
+            {s.hostname: s.result for s in (*SYNTHETIC_SCENARIOS, *DEMO_SCENARIOS)}
             if simulation_mode
             else None
         ),
         probe_fixtures=(
-            {s.hostname: s.probes for s in SYNTHETIC_SCENARIOS if s.probes is not None}
+            {
+                s.hostname: s.probes
+                for s in (*SYNTHETIC_SCENARIOS, *DEMO_SCENARIOS)
+                if s.probes is not None
+            }
             if simulation_mode
             else None
         ),

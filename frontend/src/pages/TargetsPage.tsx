@@ -3,6 +3,8 @@ import {
   ApiError,
   createAssessment,
   createTarget,
+  deleteAssessment,
+  deleteTarget,
   failAssessment,
   getAssessmentReport,
   getAssessments,
@@ -13,6 +15,7 @@ import {
   type SystemInfo,
   type Target,
 } from '../api'
+import { ConfirmDialog } from '../ConfirmDialog'
 import { EmptyState, ErrorNotice, ModeBadge, PageHeader, StatusPill } from '../components'
 import {
   checksWereEvaluated,
@@ -83,6 +86,9 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
   const [assessmentSuccess, setAssessmentSuccess] = useState('')
   const [name, setName] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: 'target'; id: number; name: string } | { kind: 'assessment'; id: number } | null
+  >(null)
   const [activeReport, setActiveReport] = useState<AssessmentReport | null>(null)
   const [loadingReportId, setLoadingReportId] = useState<number | null>(null)
   const [reportError, setReportError] = useState<{ assessmentId: number; message: string } | null>(
@@ -252,6 +258,21 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
     }
   }
 
+  // Throws on failure (404/409) so the confirm dialog can show the reason and stay open.
+  async function handleDeleteTarget(targetId: number) {
+    await deleteTarget(targetId)
+    setPendingDelete(null)
+    // refreshTargets reselects a remaining target, or clears the selection if none are left.
+    await refreshTargets()
+  }
+
+  async function handleDeleteAssessment(targetId: number, assessmentId: number) {
+    await deleteAssessment(assessmentId)
+    setPendingDelete(null)
+    if (activeReport?.assessment_id === assessmentId) closeReport()
+    await refreshAssessmentList(targetId)
+  }
+
   function showStarted(targetId: number, updated: Assessment) {
     if (selectedRef.current !== targetId) return
     listSequence.current += 1
@@ -350,7 +371,7 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
           {targets.length > 0 && (
             <ul className="target-list" aria-label="Saved targets">
               {targets.map((target) => (
-                <li key={target.id}>
+                <li key={target.id} className="target-list__item">
                   <button
                     className={`target-option${selectedTargetId === target.id ? ' target-option--selected' : ''}`}
                     onClick={() => setSelectedTargetId(target.id)}
@@ -358,6 +379,15 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
                   >
                     <span className="target-option__name">{target.name}</span>
                     <span className="target-option__url">{target.base_url}</span>
+                  </button>
+                  <button
+                    className="button button--danger button--delete target-list__delete"
+                    aria-label={`Delete target ${target.name}`}
+                    onClick={() =>
+                      setPendingDelete({ kind: 'target', id: target.id, name: target.name })
+                    }
+                  >
+                    Delete
                   </button>
                 </li>
               ))}
@@ -384,7 +414,7 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
               maxLength={2048}
-              placeholder="https://missing-headers.test/"
+              placeholder="https://example.com/"
               required
               autoComplete="off"
             />
@@ -407,28 +437,6 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
                 >
                   {system.local_lab.application}
                 </button>
-              </div>
-            )}
-            {system !== null && system.simulation_targets.length > 0 && (
-              <div className="examples">
-                <span className="field-hint">Use a simulated example:</span>
-                {system.simulation_targets.map((example) => {
-                  const { hostname } = new URL(example.url)
-                  return (
-                    <button
-                      key={example.url}
-                      type="button"
-                      className="chip"
-                      title={example.description}
-                      onClick={() => {
-                        setName(hostname)
-                        setBaseUrl(example.url)
-                      }}
-                    >
-                      {hostname}
-                    </button>
-                  )
-                })}
               </div>
             )}
             {targetFormError && (
@@ -605,17 +613,27 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
                           </button>
                         ))}
                       {isFinished(assessment) && (
-                        <button
-                          className="button button--secondary"
-                          onClick={() => void handleToggleReport(assessment.id)}
-                          disabled={loadingReportId === assessment.id}
-                        >
-                          {loadingReportId === assessment.id
-                            ? 'Loading report…'
-                            : activeReport?.assessment_id === assessment.id
-                              ? 'Hide report'
-                              : 'View report'}
-                        </button>
+                        <div className="assessment-card__actions">
+                          <button
+                            className="button button--secondary"
+                            onClick={() => void handleToggleReport(assessment.id)}
+                            disabled={loadingReportId === assessment.id}
+                          >
+                            {loadingReportId === assessment.id
+                              ? 'Loading report…'
+                              : activeReport?.assessment_id === assessment.id
+                                ? 'Hide report'
+                                : 'View report'}
+                          </button>
+                          <button
+                            className="button button--danger button--delete"
+                            onClick={() =>
+                              setPendingDelete({ kind: 'assessment', id: assessment.id })
+                            }
+                          >
+                            Delete assessment
+                          </button>
+                        </div>
                       )}
                       {reportError?.assessmentId === assessment.id && (
                         <p className="notice notice--error" role="alert">
@@ -623,7 +641,13 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
                         </p>
                       )}
                       {activeReport?.assessment_id === assessment.id && (
-                        <ReportView report={activeReport} onClose={closeReport} />
+                        <ReportView
+                          report={activeReport}
+                          onClose={closeReport}
+                          onDelete={() =>
+                            setPendingDelete({ kind: 'assessment', id: assessment.id })
+                          }
+                        />
                       )}
                     </li>
                   ))}
@@ -649,6 +673,31 @@ export function TargetsPage({ system }: { system: SystemInfo | null }) {
             setApproving(null)
             void refreshAssessmentList(selectedTarget.id)
           }}
+        />
+      )}
+
+      {pendingDelete?.kind === 'target' && (
+        <ConfirmDialog
+          key={`delete-target-${pendingDelete.id}`}
+          title={`Delete target ${pendingDelete.name}?`}
+          message="This permanently removes the target and all of its assessments and findings. This cannot be undone."
+          confirmLabel="Delete target"
+          onConfirm={() => handleDeleteTarget(pendingDelete.id)}
+          onClose={() => setPendingDelete(null)}
+        />
+      )}
+      {pendingDelete?.kind === 'assessment' && (
+        <ConfirmDialog
+          key={`delete-assessment-${pendingDelete.id}`}
+          title={`Delete assessment #${pendingDelete.id}?`}
+          message="This permanently removes the assessment, its findings and its report. This cannot be undone."
+          confirmLabel="Delete assessment"
+          onConfirm={() =>
+            selectedTarget
+              ? handleDeleteAssessment(selectedTarget.id, pendingDelete.id)
+              : Promise.resolve()
+          }
+          onClose={() => setPendingDelete(null)}
         />
       )}
     </>

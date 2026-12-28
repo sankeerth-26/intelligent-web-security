@@ -36,6 +36,8 @@ from app.reconnaissance.transport import FakeReconnaissanceTransport
 from app.reporting import classify_finding_status
 from app.simulation import (
     APPROVAL_LIFETIME,
+    DEMO_SCENARIOS,
+    SIMULATED_DEMO_HOSTS,
     SYNTHETIC_SCENARIOS,
     SimulationApprovalIssuer,
     is_simulation_host,
@@ -142,6 +144,12 @@ class Api:
         self.use_runner(transport_response=response)
         target_id, assessment_id = self.create(url)
         self.approve(target_id, assessment_id, url)
+        assert self.start(assessment_id)["status"] == "completed"
+        return self.report(assessment_id)
+
+    def run_simulated_demo(self, url: str) -> dict:
+        """Register, start and report one simulated assessment (runner already chosen)."""
+        _, assessment_id = self.create(url)
         assert self.start(assessment_id)["status"] == "completed"
         return self.report(assessment_id)
 
@@ -716,3 +724,84 @@ def test_framing_check_reads_each_enforced_policy(csp, expected):
         VulnerabilityEvidence(target_hostname="site.test", status_code=200, headers=headers)
     )
     assert [f.rule_id for f in findings] == expected
+
+
+# --- repeatable simulated demonstration sites -----------------------------------------
+
+
+def _finding_signature(report: dict) -> list[tuple]:
+    """A deterministic fingerprint of a report's security content (no IDs/timestamps)."""
+    rows = []
+    for f in report["findings"]:
+        cvss = f.get("cvss") or {}
+        rows.append(
+            (
+                f["rule_id"],
+                f.get("classification"),
+                f.get("severity"),
+                f.get("confidence"),
+                cvss.get("score"),
+                cvss.get("rating"),
+            )
+        )
+    return sorted(rows)
+
+
+def test_demo_hosts_are_simulation_hosts_but_not_reserved():
+    for host in SIMULATED_DEMO_HOSTS:
+        assert is_simulation_host(host)
+        assert not host.endswith(".test")
+    # The reserved catalogue stays reserved-only; demo sites are a separate catalogue.
+    assert all(s.hostname.endswith(".test") for s in SYNTHETIC_SCENARIOS)
+    assert {s.hostname for s in DEMO_SCENARIOS} == set(SIMULATED_DEMO_HOSTS)
+
+
+@pytest.mark.parametrize("scenario", DEMO_SCENARIOS, ids=lambda s: s.hostname)
+def test_demo_site_is_repeatable_and_labelled_simulated(api, transport_hosts, scenario):
+    api.use_runner(simulation_mode=True)
+
+    first = api.run_simulated_demo(scenario.url)
+    second = api.run_simulated_demo(scenario.url)
+
+    # Repeatable: the same target yields the same findings and CVSS scores every run.
+    assert _finding_signature(first) == _finding_signature(second)
+    assert first["summary"]["overall_risk"] == second["summary"]["overall_risk"]
+
+    # Clearly simulated, with the standing "never contacted" disclaimer.
+    assert first["execution_mode"] == "simulated"
+    assert "never contacted" in first["mode_notice"]
+    for f in first["findings"]:
+        if f["rule_id"] in ("WEB-SQLI-001", "WEB-XSS-001"):
+            assert f["evidence"]["synthetic"] is True
+
+    # Only the intended host ever reached the fake transport (no real/other host).
+    assert set(transport_hosts) == {scenario.hostname}
+
+
+def test_demo_sites_show_their_intended_findings(api):
+    api.use_runner(simulation_mode=True)
+
+    def rules(url: str) -> set[str]:
+        return {f["rule_id"] for f in api.run_simulated_demo(url)["findings"]}
+
+    sauce = rules("https://www.saucedemo.com/")
+    assert "WEB-XSS-001" in sauce
+    assert "WEB-SQLI-001" not in sauce
+    assert {"WEB-HEADER-002", "WEB-HEADER-004"} <= sauce  # missing headers
+
+    dbit = rules("https://www.dbit.edu.in/")
+    assert "WEB-SQLI-001" not in dbit and "WEB-XSS-001" not in dbit  # header-only
+
+    deque = rules("https://broken-workshop.dequelabs.com/")
+    assert {"WEB-SQLI-001", "WEB-XSS-001"} <= deque
+
+
+def test_demo_sites_listed_in_system_simulation_targets(api):
+    api.use_runner(simulation_mode=True)
+    info = api.client.get("/api/system").json()
+    urls = {t["url"] for t in info["simulation_targets"]}
+    assert {s.url for s in DEMO_SCENARIOS} <= urls
+    assert all(
+        is_simulation_host(normalize_target_url(t["url"]).hostname)
+        for t in info["simulation_targets"]
+    )

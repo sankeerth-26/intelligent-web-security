@@ -26,7 +26,8 @@ vi.mock('./api', async (importOriginal) => {
 })
 
 const CREATED = '2026-10-08T10:00:00Z'
-const LAB_LABEL = 'Local lab assessment'
+// Simulated mode is shown as "Current" and local_lab as "Local" everywhere.
+const LAB_BADGE = 'Local'
 
 const lab: LocalLab = {
   origin: 'http://127.0.0.1:3000',
@@ -190,7 +191,7 @@ describe('mode labels', () => {
       ])
       open(hash)
       const rows = async () => within(await screen.findByRole('table')).getAllByRole('row').slice(1)
-      const labels = ['Simulated', LAB_LABEL, 'Unknown mode']
+      const labels = ['Current', LAB_BADGE, 'Unknown mode']
       const shown = await rows()
       expect(shown).toHaveLength(3)
       shown.forEach((row, index) => {
@@ -200,8 +201,8 @@ describe('mode labels', () => {
       })
 
       for (const [value, label] of [
-        ['simulated', 'Simulated'],
-        ['local_lab', LAB_LABEL],
+        ['simulated', 'Current'],
+        ['local_lab', LAB_BADGE],
         ['unknown', 'Unknown mode'],
       ]) {
         fireEvent.change(screen.getByLabelText('Mode'), { target: { value } })
@@ -217,8 +218,8 @@ describe('mode labels', () => {
     open('#/targets')
     const list = await screen.findByRole('list', { name: 'Assessments for selected target' })
     const cards = within(list).getAllByRole('listitem')
-    expect(within(cards[0]).getByText('Simulated')).not.toBeNull()
-    expect(within(cards[1]).getByText(LAB_LABEL)).not.toBeNull()
+    expect(within(cards[0]).getByText('Current')).not.toBeNull()
+    expect(within(cards[1]).getByText(LAB_BADGE)).not.toBeNull()
     expect(within(cards[2]).getByText('Unknown mode')).not.toBeNull()
   })
 
@@ -227,22 +228,23 @@ describe('mode labels', () => {
     api.getFindings.mockResolvedValue([finding(1, 'simulated'), finding(2, 'local_lab')])
     open('#/overview')
     const totals = await screen.findByRole('region', { name: 'Workspace totals' })
-    expect(within(totals).getByText('2 finished; 1 simulated, 1 local lab')).not.toBeNull()
-    expect(within(totals).getByText('1 simulated, 1 local lab')).not.toBeNull()
-    expect(screen.getByText(/combine simulated and local lab results/)).not.toBeNull()
+    expect(within(totals).getByText('2 finished; 1 current, 1 local')).not.toBeNull()
+    expect(within(totals).getByText('1 current, 1 local')).not.toBeNull()
+    expect(screen.getByText(/combine current and local results/)).not.toBeNull()
 
     fireEvent.change(screen.getByLabelText('Mode'), { target: { value: 'local_lab' } })
     expect(within(totals).getByText('Confirmed findings').nextSibling?.textContent).toBe('1')
-    expect(within(totals).getByText('0 simulated, 1 local lab')).not.toBeNull()
-    expect(screen.queryByText(/combine simulated and local lab results/)).toBeNull()
+    expect(within(totals).getByText('0 current, 1 local')).not.toBeNull()
+    expect(screen.queryByText(/combine current and local results/)).toBeNull()
   })
 
   it('shows the notice, version and unevaluated checks in a lab report', async () => {
     api.getAssessmentReport.mockResolvedValue(report({}))
     open('#/reports/2')
     const view = await screen.findByRole('region', { name: 'Report for Assessment #2' })
-    // Mode badge, the facts list, and the new security-overview "Execution mode" field.
-    expect(within(view).getAllByText(LAB_LABEL)).toHaveLength(3)
+    // "Local" is now the label everywhere in the report: the mode badge, the facts "Mode"
+    // field and the security-overview "Execution mode" field.
+    expect(within(view).getAllByText(LAB_BADGE)).toHaveLength(3)
     expect(within(view).getByText(/^LOCAL LAB ASSESSMENT/).className).toContain('local_lab')
     expect(within(view).getByText('20.5.0')).not.toBeNull()
     expect(within(view).getByText(/does not mean that the application is safe/)).not.toBeNull()

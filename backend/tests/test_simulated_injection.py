@@ -368,8 +368,14 @@ def test_every_reported_signal_has_an_explanation():
 
 @pytest.mark.parametrize("hostname", ["example.com", "test", "site.test.example.com"])
 def test_page_text_is_limited_to_reserved_hosts(hostname):
-    with pytest.raises(ValueError, match="reserved .test hosts"):
+    with pytest.raises(ValueError, match=r"reserved \.test"):
         FakeReconnaissanceTransport(probe_fixtures={hostname: ProbeFixture()})
+
+
+@pytest.mark.parametrize("hostname", ["a.test", "www.saucedemo.com"])
+def test_page_text_allows_reserved_and_allowlisted_demo_hosts(hostname):
+    # A reserved .test host and an allowlisted demo host are both accepted.
+    FakeReconnaissanceTransport(probe_fixtures={hostname: ProbeFixture()})
 
 
 @pytest.mark.parametrize(

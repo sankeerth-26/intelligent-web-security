@@ -34,7 +34,9 @@ class TargetApplication(Base):
     )
 
     assessments: Mapped[list[Assessment]] = relationship(
-        back_populates="target_application"
+        back_populates="target_application",
+        cascade="all, delete-orphan",
+        order_by="Assessment.id",
     )
 
 

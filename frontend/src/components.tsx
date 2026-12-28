@@ -4,17 +4,20 @@ import type {
   AssessmentStatus,
   CvssAssessment,
   FindingClassification,
+  FindingOverview,
   OverallRiskLevel,
   SeverityLevel,
 } from './api'
 import {
   classificationLabels,
+  modeBadgeLabels,
   modeLabels,
   modeOf,
   severityOrder,
   statusLabels,
   type Mode,
 } from './format'
+import { plainExplanation } from './content/explanations'
 import {
   categoryViews,
   confirmedSeverityDistribution,
@@ -95,8 +98,11 @@ const modeDescriptions: Record<Mode, string> = {
 export function ModeBadge({ item }: { item: { execution_mode: string } }) {
   const mode = modeOf(item)
   return (
-    <span className={`mode-badge mode-badge--${mode}`} title={modeDescriptions[mode]}>
-      {modeLabels[mode]}
+    <span
+      className={`mode-badge mode-badge--${mode}`}
+      title={`${modeLabels[mode]} — ${modeDescriptions[mode]}`}
+    >
+      {modeBadgeLabels[mode]}
     </span>
   )
 }
@@ -213,8 +219,19 @@ const SEVERITY_COLOR: Record<string, string> = {
 
 /** A native-SVG donut of the confirmed-finding severity distribution, with a legend. */
 export function SeverityDonut({ report }: { report: AssessmentReport }) {
-  const { order, counts, total } = confirmedSeverityDistribution(report)
-  const present = order.filter((s) => (counts[s] ?? 0) > 0)
+  const { counts, total } = confirmedSeverityDistribution(report)
+  return <SeverityDonutView counts={counts} total={total} />
+}
+
+/** The donut itself, driven by a severity→count map. Reused wherever confirmed counts are known. */
+export function SeverityDonutView({
+  counts,
+  total,
+}: {
+  counts: Partial<Record<string, number>>
+  total: number
+}) {
+  const present = severityOrder.filter((s) => (counts[s] ?? 0) > 0)
   const r = 54
   const c = 2 * Math.PI * r
   let offset = 0
@@ -374,6 +391,215 @@ export function CvssChart({ report }: { report: AssessmentReport }) {
             : `${unscored} further findings are omitted from this chart because they are not CVSS-scored.`}{' '}
           CVSS rating is distinct from Sentinel severity.
         </p>
+      )}
+    </div>
+  )
+}
+
+// --- main Findings page (aggregates assessments; everything scoped to the current filter) ---
+
+const FINDING_CATEGORIES: { key: string; label: string }[] = [
+  { key: 'transport_security', label: 'HTTPS & transport security' },
+  { key: 'header_security', label: 'HTTP security headers' },
+  { key: 'sql_injection', label: 'SQL injection (SQLi)' },
+  { key: 'cross_site_scripting', label: 'Cross-site scripting (XSS)' },
+]
+
+function confirmedCounts(findings: FindingOverview[]): {
+  counts: Record<string, number>
+  total: number
+} {
+  const counts: Record<string, number> = {}
+  let total = 0
+  for (const f of findings) {
+    if (f.classification !== 'confirmed') continue
+    counts[f.severity] = (counts[f.severity] ?? 0) + 1
+    total += 1
+  }
+  return { counts, total }
+}
+
+function highestConfirmedSeverity(findings: FindingOverview[]): SeverityLevel | null {
+  for (const s of severityOrder) {
+    if (findings.some((f) => f.classification === 'confirmed' && f.severity === s)) return s
+  }
+  return null
+}
+
+/**
+ * A compact, scoped overview of the findings currently in view. It never derives one
+ * overall risk across unrelated targets: that figure appears only when a single target
+ * is in scope; otherwise the reader is pointed to each target's own report.
+ */
+export function FindingsOverview({
+  findings,
+  totalRecorded,
+  singleTargetName,
+}: {
+  findings: FindingOverview[]
+  totalRecorded: number
+  singleTargetName: string | null
+}) {
+  const { counts, total } = confirmedCounts(findings)
+  const confirmed = findings.filter((f) => f.classification === 'confirmed').length
+  const needsReview = findings.filter((f) => f.classification !== 'confirmed').length
+  const topSeverity = highestConfirmedSeverity(findings)
+  const scored = findings.filter((f) => f.cvss != null)
+
+  const categoryBars = FINDING_CATEGORIES.map((cat) => ({
+    key: cat.key,
+    label: cat.label,
+    value: findings.filter((f) => f.category === cat.key).length,
+  }))
+
+  return (
+    <section className="panel findings-overview" aria-label="Findings overview">
+      <p className="field-hint findings-overview__scope">
+        {singleTargetName
+          ? `Scoped to ${singleTargetName}. Covering the ${findings.length} of ${totalRecorded} findings in view.`
+          : `Covering the ${findings.length} of ${totalRecorded} findings matching the current filters. Multiple targets are in view, so each target's overall risk stays on its own report.`}
+      </p>
+      <div className="findings-overview__grid">
+        <dl className="report-overview__facts findings-overview__facts">
+          <div>
+            <dt>Overall risk</dt>
+            <dd>
+              {singleTargetName ? (
+                <span className={`risk-text risk-text--${topSeverity ?? 'none'}`}>
+                  {topSeverity ?? 'none in view'}
+                </span>
+              ) : (
+                <span className="field-hint">Per target — see each report</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Findings in view</dt>
+            <dd>{findings.length}</dd>
+          </div>
+          <div>
+            <dt>Confirmed</dt>
+            <dd>{confirmed}</dd>
+          </div>
+          <div>
+            <dt>Needs review</dt>
+            <dd>{needsReview}</dd>
+          </div>
+        </dl>
+
+        <div className="findings-overview__chart">
+          <h5>Confirmed severity</h5>
+          <SeverityDonutView counts={counts} total={total} />
+        </div>
+
+        <div className="findings-overview__chart">
+          <h5>Findings by category</h5>
+          <BarList label="Findings by security category" bars={categoryBars} />
+        </div>
+
+        <div className="findings-overview__chart findings-overview__chart--wide">
+          <h5>CVSS base scores</h5>
+          {scored.length === 0 ? (
+            <p className="field-hint">
+              No finding in view carries a CVSS score, so there is nothing to chart. Unscored
+              findings are never given an invented score.
+            </p>
+          ) : (
+            <ul className="cvss-bars" aria-label="CVSS base scores in view">
+              {scored.map((f) => {
+                const score = f.cvss!.score
+                const band = cvssBand(score)
+                return (
+                  <li key={f.id} title={`${f.title}: CVSS ${score.toFixed(1)} ${f.cvss!.rating}`}>
+                    <span className="cvss-bars__label">{f.title}</span>
+                    <span className="cvss-bars__track" aria-hidden="true">
+                      <span
+                        className="cvss-bars__bar"
+                        style={{ width: `${(score / 10) * 100}%`, background: SEVERITY_COLOR[band.band] }}
+                      />
+                    </span>
+                    <span className="cvss-bars__value">
+                      {score.toFixed(1)} <span className="cvss-bars__rating">{band.label} (CVSS)</span>
+                      <span className="field-hint cvss-bars__sentinel">
+                        Sentinel severity: {f.severity}
+                      </span>
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * Category summary cards for the findings in view. These show recorded findings only.
+ * Absence of a finding here is never shown as a pass — the aggregate list does not carry
+ * the per-assessment "not evaluated" scope, which stays on each report.
+ */
+export function FindingsCategorySummary({ findings }: { findings: FindingOverview[] }) {
+  return (
+    <div className="category-cards">
+      {FINDING_CATEGORIES.map((cat) => {
+        const inCat = findings.filter((f) => f.category === cat.key)
+        const confirmed = inCat.filter((f) => f.classification === 'confirmed').length
+        const modes = new Set(inCat.map((f) => modeOf(f)))
+        const status = inCat.length > 0 ? 'issue' : 'not_evaluated'
+        return (
+          <div className={`category-card ${CHECK_STATUS_CLASS[status]}`} key={cat.key}>
+            <div className="category-card__label">{cat.label}</div>
+            <div className={`check-status ${CHECK_STATUS_CLASS[status]}`}>
+              {inCat.length > 0
+                ? `${confirmed} confirmed of ${inCat.length} recorded`
+                : 'No finding in current view'}
+            </div>
+            {inCat.length > 0 && (
+              <div className="category-card__count">
+                {modes.has('simulated') && <span className="synthetic-tag">synthetic</span>}
+                {modes.has('local_lab') && <span className="observed-tag">local lab</span>}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** A PDF-inspired detail panel for one finding, from the fields the findings list carries. */
+export function FindingDetail({ item }: { item: FindingOverview }) {
+  const explain = plainExplanation(item.rule_id)
+  const rated = item.classification !== 'inconclusive'
+  return (
+    <div className="finding-detail">
+      <div className="finding-detail__block">
+        <h6>What this means</h6>
+        <p>{explain.means}</p>
+      </div>
+      <div className="finding-detail__block">
+        <h6>What it could cause</h6>
+        <p>{explain.couldCause}</p>
+      </div>
+      <div className="finding-detail__block">
+        <h6>Why it matters</h6>
+        <p>{explain.whyMatters}</p>
+      </div>
+      <div className="finding-detail__block">
+        <h6>CVSS base score</h6>
+        <CvssDetails item={item} />
+      </div>
+      <div className="finding-detail__block">
+        <h6>Evidence</h6>
+        <p>{item.evidence_summary ?? 'No evidence summary was recorded for this finding.'}</p>
+      </div>
+      {rated && (
+        <div className="finding-detail__block">
+          <h6>Recommended remediation</h6>
+          <p>{item.remediation_title}</p>
+        </div>
       )}
     </div>
   )

@@ -89,7 +89,7 @@ export function OverviewPage() {
 
       {isMixed && (
         <p className="field-hint" role="note">
-          These totals combine simulated and local lab results. Choose a mode to see them apart.
+          These totals combine current and local results. Choose a mode to see them apart.
         </p>
       )}
 

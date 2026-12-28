@@ -131,6 +131,25 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
+/** For requests whose success carries no body (HTTP 204), e.g. deletions. */
+async function requestNoContent(path: string, init?: RequestInit): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, init)
+  } catch {
+    throw new ApiError('Unable to reach the backend. Check the connection and try again.')
+  }
+  if (!response.ok) {
+    const message =
+      response.status === 404
+        ? 'The requested item could not be found. It may already have been deleted.'
+        : response.status === 409
+          ? 'This cannot be deleted while a related assessment is pending or running.'
+          : 'The backend could not complete the request. Try again.'
+    throw new ApiError(message, response.status)
+  }
+}
+
 export function getHealth(): Promise<HealthResponse> {
   return requestJson('/api/health')
 }
@@ -147,8 +166,16 @@ export function createTarget(input: TargetInput): Promise<Target> {
   })
 }
 
+export function deleteTarget(targetId: number): Promise<void> {
+  return requestNoContent(`/api/targets/${targetId}`, { method: 'DELETE' })
+}
+
 export function getAssessments(targetId: number): Promise<Assessment[]> {
   return requestJson(`/api/targets/${targetId}/assessments`)
+}
+
+export function deleteAssessment(assessmentId: number): Promise<void> {
+  return requestNoContent(`/api/assessments/${assessmentId}`, { method: 'DELETE' })
 }
 
 export function createAssessment(targetId: number): Promise<Assessment> {

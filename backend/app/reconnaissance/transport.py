@@ -41,8 +41,15 @@ class FakeReconnaissanceTransport:
     ) -> None:
         if response is not None and error is not None:
             raise ValueError("Fake transport accepts a response or an error, not both.")
-        if any(not hostname.endswith(".test") for hostname in probe_fixtures or ()):
-            raise ValueError("Synthetic page text is limited to reserved .test hosts.")
+        # Lazy import avoids a package-initialisation cycle (reconnaissance/__init__
+        # -> executor -> transport). Synthetic page text stays confined to reserved
+        # .test hosts and the fixed demonstration allowlist; nothing else.
+        from app.simulation import is_simulation_host
+
+        if any(not is_simulation_host(hostname) for hostname in probe_fixtures or ()):
+            raise ValueError(
+                "Synthetic page text is limited to reserved .test or allowlisted demo hosts."
+            )
         self._response = response or TransportResponse(
             status_code=200,
             content_type="text/html; charset=utf-8",

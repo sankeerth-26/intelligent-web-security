@@ -104,6 +104,9 @@ code { overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; 
 .button--secondary:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
 .button--quiet { border-color: #d3dbe8; background: var(--surface); color: #3c4b63; }
 .button--quiet:hover:not(:disabled) { background: #f3f6fb; border-color: #b9c6dc; }
+.button--danger { border-color: #e4b4b1; background: #fbeceb; color: var(--bad-strong, #a21d18); }
+.button--danger:hover:not(:disabled) { background: #f7dad8; border-color: #d98f8a; }
+.button--delete { min-height: 30px; padding: 3px 10px; font-size: 12px; }
 .button--export { min-height: 34px; padding: 5px 12px; font-size: 12px; }
 .text-button { flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; font-weight: 700; text-decoration: underline; }
 .chip { padding: 5px 10px; border: 1px solid #d0c6f6; border-radius: 999px; background: var(--sim-bg); color: var(--sim-ink); cursor: pointer; font-size: 12px; font-weight: 600; }
@@ -376,3 +379,73 @@ td .mode-badge { white-space: normal; }
   .cvss-bars li { grid-template-columns: 1fr auto; }
   .cvss-bars__track { grid-column: 1 / -1; }
 }
+
+/* --- main Findings page overview + expandable detail --- */
+.findings-overview {
+  padding: 1rem 1.25rem;
+}
+.findings-overview__scope {
+  margin: 0 0 0.75rem;
+}
+.findings-overview__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1.25rem;
+  align-items: start;
+}
+.findings-overview__chart--wide {
+  grid-column: 1 / -1;
+}
+.findings-overview__chart h5,
+.finding-detail h6 {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.findings-overview__facts {
+  gap: 0.75rem 1.5rem;
+}
+.finding-expand__toggle {
+  margin-top: 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent, #3858bf);
+}
+/* The full-width detail row spans every column so the panel uses the whole table width. */
+.finding-detail-row > td {
+  padding: 0;
+  background: var(--plane, #f4f6fb);
+  border-top: 0;
+}
+.finding-detail {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  border-top: 1px solid var(--line);
+  background: var(--plane, #f4f6fb);
+  /* Responsive horizontal grid: columns wrap to one per line on narrow screens. */
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1rem 1.5rem;
+  align-items: start;
+}
+.finding-detail__block p {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .findings-overview__grid,
+  .finding-detail {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- deletion controls --- */
+.target-list__item { display: flex; align-items: stretch; gap: 8px; }
+.target-list__item .target-option { flex: 1 1 auto; }
+.target-list__delete { align-self: center; flex: 0 0 auto; }
+.assessment-card__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.confirm-dialog { width: min(460px, calc(100vw - 32px)); }

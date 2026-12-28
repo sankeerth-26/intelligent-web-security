@@ -104,7 +104,7 @@ describe('target and assessment workspace', () => {
     await user.type(screen.getByLabelText('Base URL'), 'https://example.test')
     await user.click(screen.getByRole('button', { name: 'Save target' }))
 
-    expect(await screen.findByRole('button', { name: /Example target/ })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: /^Example target/ })).not.toBeNull()
     expect(await screen.findByText('No assessments yet')).not.toBeNull()
     expect(api.createTarget).toHaveBeenCalledWith({
       name: 'Example target',
@@ -202,7 +202,7 @@ describe('target and assessment workspace', () => {
     render(<App />)
 
     expect(await screen.findByText('Assessment #11')).not.toBeNull()
-    await user.click(screen.getByRole('button', { name: /Second target/ }))
+    await user.click(screen.getByRole('button', { name: /^Second target/ }))
 
     expect(await screen.findByText('Assessment #12')).not.toBeNull()
     expect(api.getAssessments).toHaveBeenLastCalledWith(secondTarget.id)
