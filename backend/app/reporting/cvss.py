@@ -164,6 +164,17 @@ _LAB_SQLI = _not_scored(
     "database query without a login, not which data could be read, changed or deleted."
 )
 
+# In the local lab the payload is observed executing in a real browser, so the generic
+# reflection wording above (used for simulated findings) would understate the evidence.
+# The vector, and therefore the score and rating, are identical to the simulated case.
+_LAB_XSS = _estimate(
+    "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+    "Assumes that no login is needed, that a victim opens a prepared link, and that the "
+    "script can read and change some data in the browser. The evidence shows that a "
+    "headless browser observed the injected script execute in the authorized page, not "
+    "merely that the input was reflected.",
+)
+
 
 def assess_cvss(
     rule_id: str, classification: str, evidence: Mapping[str, Any] | None = None
@@ -171,7 +182,8 @@ def assess_cvss(
     """Return the score for a finding, or the reason why it has none.
 
     A finding without a score is never given 0.0, which would mean "no impact".
-    ``evidence`` only selects the reason for SQL injection found in the local lab.
+    ``evidence`` only selects the explanatory note for a SQL injection or XSS finding
+    made in the local lab; it never changes a vector, score, rating or classification.
     """
     if classification == "potential":
         return _not_scored("only confirmed findings can get a score, and this one needs review.")
@@ -180,6 +192,9 @@ def assess_cvss(
     # Simulated findings say True here, and other findings say nothing.
     if rule_id.strip() == "WEB-SQLI-001" and (evidence or {}).get("synthetic") is False:
         return _LAB_SQLI
+    # The lab XSS finding is observed executing, not merely reflected; same vector/score.
+    if rule_id.strip() == "WEB-XSS-001" and (evidence or {}).get("synthetic") is False:
+        return _LAB_XSS
     return RULE_CVSS.get(
         rule_id.strip(), _not_scored("no justified CVSS vector is defined for this rule.")
     )

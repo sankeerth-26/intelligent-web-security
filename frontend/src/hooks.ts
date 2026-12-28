@@ -67,7 +67,7 @@ export function useLoad<T>(load: () => Promise<T>) {
 }
 
 export type Route = {
-  page: 'overview' | 'targets' | 'findings' | 'reports' | 'system'
+  page: 'overview' | 'targets' | 'findings' | 'reports' | 'system' | 'knowledge'
   id: number | null
 }
 
@@ -77,6 +77,7 @@ export function parseRoute(hash: string): Route {
     case 'targets':
     case 'findings':
     case 'system':
+    case 'knowledge':
       return { page, id: null }
     case 'reports':
       return { page, id: id && /^[1-9]\d*$/.test(id) ? Number(id) : null }

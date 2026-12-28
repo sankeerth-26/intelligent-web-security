@@ -8,6 +8,7 @@ type Capability = {
 }
 
 const SQL_INJECTION_PROFILE = 'juice-shop-sqli-1'
+const BROWSER_XSS_PROFILE = 'juice-shop-xss-1'
 
 /** "On" means that the setting allows the test, not that it was ever run. */
 function localLabSqlInjection(lab: LocalLab | null): Capability {
@@ -30,6 +31,29 @@ function localLabSqlInjection(lab: LocalLab | null): Capability {
   }
 }
 
+/** The browser-observed XSS profile is separate from the SQL injection profile. */
+function localLabBrowserXss(lab: LocalLab | null): Capability {
+  const name = 'Browser-observed XSS test in the local lab'
+  if (lab?.profile === BROWSER_XSS_PROFILE) {
+    return {
+      name,
+      state: 'On',
+      detail:
+        `Profile ${lab.profile} is active. An approved run sends one fixed payload to a single ` +
+        `search field of ${lab.application} and watches a headless browser for it to execute. ` +
+        `SQL injection is not tested. This setting is not a test result.`,
+    }
+  }
+  return {
+    name,
+    state: 'Off',
+    detail:
+      (lab ? `Active profile: ${lab.profile}. This profile does not run the browser XSS test. ` : '') +
+      `Available only with the local lab, its separate profile ${BROWSER_XSS_PROFILE}, and an ` +
+      `installed headless browser. The SQL injection and XSS profiles are distinct and never run together.`,
+  }
+}
+
 function capabilities(system: SystemInfo): Capability[] {
   return [
     {
@@ -40,7 +64,7 @@ function capabilities(system: SystemInfo): Capability[] {
     {
       name: 'Detection rules and reports',
       state: 'Available',
-      detail: 'Fixed rules, with Markdown and JSON export. No AI model is used.',
+      detail: 'Fixed rules, with on-screen, PDF, Markdown and JSON reports. No AI model is used.',
     },
     {
       name: 'Simulated responses',
@@ -62,6 +86,7 @@ function capabilities(system: SystemInfo): Capability[] {
         : 'These simulated checks run only in simulation mode. They test no real application.',
     },
     localLabSqlInjection(system.local_lab),
+    localLabBrowserXss(system.local_lab),
     {
       name: 'Simulation mode',
       state: system.simulation_mode ? 'On' : 'Off',
@@ -197,6 +222,46 @@ export function SystemPage({
               </ul>
             </section>
           )}
+
+          <section className="panel" aria-labelledby="methodology-heading">
+            <h2 id="methodology-heading">Methodology, report formats and limitations</h2>
+            <div className="two-columns">
+              <div>
+                <h3>How assessments work</h3>
+                <p className="field-hint">
+                  Sentinel runs a fixed set of detection rules — no machine-learning or AI model is
+                  involved, and no result is generated or guessed. Every assessment runs in one of
+                  two clearly separated modes: <strong>simulated</strong> (reads synthetic
+                  responses, contacts no real target) or <strong>local lab</strong> (after an
+                  explicit one-time approval, contacts only the one configured application on this
+                  computer). Sentinel is not a general website scanner, and it cannot assess
+                  arbitrary public websites.
+                </p>
+                <h3>CVSS scores</h3>
+                <p className="field-hint">
+                  CVSS 3.1 base scores are scenario-based estimates derived from each rule’s assumed
+                  vector, kept separate from the confirmed observations that are a finding’s actual
+                  evidence. Sentinel reports no single numerical overall security score.
+                </p>
+              </div>
+              <div>
+                <h3>Report formats</h3>
+                <ul className="rule-list">
+                  <li><span><strong>On-screen</strong><code>Reports &amp; Targets pages</code></span></li>
+                  <li><span><strong>PDF</strong><code>Download PDF (ReportLab)</code></span></li>
+                  <li><span><strong>Markdown</strong><code>Export Markdown</code></span></li>
+                  <li><span><strong>JSON</strong><code>Export JSON</code></span></li>
+                </ul>
+                <h3>Known limitations</h3>
+                <p className="field-hint">
+                  The absence of a finding is never proof of security. Each report separates the
+                  checks that were performed from the checks that were not evaluated. User accounts,
+                  roles and authentication are not provided; run Sentinel on a trusted local machine
+                  only.
+                </p>
+              </div>
+            </div>
+          </section>
 
           {system.simulation_targets.length > 0 && (
             <section className="panel" aria-labelledby="examples-heading">

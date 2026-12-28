@@ -487,6 +487,50 @@ describe('target and assessment workspace', () => {
     expect(api.downloadAssessmentReportExport).toHaveBeenCalledWith(10, 'json')
   })
 
+  it('offers a Download PDF button that requests the pdf export', async () => {
+    const user = userEvent.setup()
+    api.getAssessments.mockResolvedValue([assessment(10, 'completed')])
+    api.getAssessmentReport.mockResolvedValue({
+      assessment_id: 10,
+      target_id: 1,
+      target_name: 'Example target',
+      target_base_url: 'https://example.test',
+      status: 'completed',
+      outcome: 'findings_detected',
+      error_code: null,
+      generated_at: '2026-10-08T10:05:00Z',
+      summary: {
+        overall_risk: 'low',
+        risk_description: 'Low-risk security posture.',
+        total_findings: 0,
+        severity_counts: { critical: 0, high: 0, medium: 0, low: 0, informational: 0 },
+        category_counts: {},
+        confirmed_findings: 0,
+        potential_findings: 0,
+        inconclusive_findings: 0,
+      },
+      execution_mode: 'simulated',
+      mode_notice: 'SIMULATED ASSESSMENT.',
+      findings: [],
+      recommendations: [],
+      advisory_notice: 'Advisory notice.',
+      not_evaluated: [],
+    })
+
+    window.URL.createObjectURL = vi.fn().mockReturnValue('blob:test-url')
+    window.URL.revokeObjectURL = vi.fn()
+    api.downloadAssessmentReportExport.mockResolvedValue({
+      blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+      filename: 'security_report_assessment_10.pdf',
+    })
+
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'View report' }))
+    const pdfBtn = await screen.findByRole('button', { name: 'Download PDF' })
+    await user.click(pdfBtn)
+    expect(api.downloadAssessmentReportExport).toHaveBeenCalledWith(10, 'pdf')
+  })
+
   it('renders a visible error notice when report export fails', async () => {
     const user = userEvent.setup()
     api.getAssessments.mockResolvedValue([assessment(10, 'completed')])

@@ -9,6 +9,7 @@ import {
   SeverityBadge,
   severityBars,
 } from './components'
+import { plainExplanation } from './content/explanations'
 import {
   categoryLabel,
   checksWereEvaluated,
@@ -24,6 +25,7 @@ import {
 const exportLabels: Record<ExportFormat, string> = {
   markdown: 'Export Markdown',
   json: 'Export JSON',
+  pdf: 'Download PDF',
 }
 
 export function ReportView({
@@ -74,14 +76,14 @@ export function ReportView({
           <ModeBadge item={report} />
         </div>
         <div className="report-actions">
-          {(['markdown', 'json'] as const).map((format) => (
+          {(['pdf', 'markdown', 'json'] as const).map((format) => (
             <button
               key={format}
-              className="button button--quiet button--export"
+              className={`button button--export ${format === 'pdf' ? 'button--primary' : 'button--quiet'}`}
               onClick={() => void handleExport(format)}
               disabled={exporting !== null}
             >
-              {exporting === format ? 'Exporting…' : exportLabels[format]}
+              {exporting === format ? 'Preparing…' : exportLabels[format]}
             </button>
           ))}
           {onClose && (
@@ -163,6 +165,27 @@ export function ReportView({
         </div>
       )}
 
+      {report.summary.category_counts &&
+        Object.keys(report.summary.category_counts).length > 0 && (
+          <section className="report-section" aria-label="Checks performed">
+            <h4>Checks performed</h4>
+            <p className="field-hint">
+              Checks that recorded a result during this assessment. Checks that are not listed
+              here were not evaluated rather than passed — see the limitations below.
+            </p>
+            <ul className="checks-performed">
+              {Object.entries(report.summary.category_counts).map(([category, count]) => (
+                <li key={category}>
+                  <span>{categoryLabel(category)}</span>
+                  <span className="checks-performed__count">
+                    {count} recorded {count === 1 ? 'result' : 'results'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
       {/* Zero counts would look like a clean result if no check was evaluated. */}
       {(checksWereEvaluated(report) || report.findings.length > 0) && (
         <div className="report-metrics">
@@ -210,8 +233,26 @@ export function ReportView({
                   {categoryLabel(finding.category)} · <code>{finding.affected_component}</code> · Rule{' '}
                   <code>{finding.rule_id}</code> · {finding.confidence} confidence
                 </p>
+                {(() => {
+                  const exp = plainExplanation(finding.rule_id)
+                  return (
+                    <div className="plain-explanation">
+                      <p>
+                        <strong>What this means:</strong> {exp.means}
+                      </p>
+                      <p>
+                        <strong>What it could cause:</strong> {exp.couldCause}
+                      </p>
+                      <p>
+                        <strong>Why it matters:</strong> {exp.whyMatters}
+                      </p>
+                    </div>
+                  )
+                })()}
                 {finding.evidence_summary && (
-                  <p className="report-finding-card__evidence">{finding.evidence_summary}</p>
+                  <p className="report-finding-card__evidence">
+                    <strong>Evidence:</strong> {finding.evidence_summary}
+                  </p>
                 )}
                 <div className="report-cvss" role="group" aria-label="CVSS 3.1 base score">
                   <span className="field-hint">CVSS 3.1 base score</span>

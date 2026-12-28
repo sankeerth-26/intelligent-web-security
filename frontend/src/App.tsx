@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { getHealth, getSystemInfo, type SystemInfo } from './api'
 import { useLoad, useRoute, type Route } from './hooks'
 import { FindingsPage } from './pages/FindingsPage'
+import { KnowledgePage } from './pages/KnowledgePage'
 import { OverviewPage } from './pages/OverviewPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { SystemPage } from './pages/SystemPage'
@@ -20,6 +21,7 @@ const navigation: { page: Route['page']; label: string }[] = [
   { page: 'targets', label: 'Targets' },
   { page: 'findings', label: 'Findings' },
   { page: 'reports', label: 'Reports' },
+  { page: 'knowledge', label: 'Security Knowledge' },
   { page: 'system', label: 'System' },
 ]
 
@@ -127,6 +129,7 @@ export default function App() {
         {route.page === 'targets' && <TargetsPage system={system} />}
         {route.page === 'findings' && <FindingsPage />}
         {route.page === 'reports' && <ReportsPage assessmentId={route.id} />}
+        {route.page === 'knowledge' && <KnowledgePage />}
         {route.page === 'system' && (
           <SystemPage
             system={system}

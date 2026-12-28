@@ -961,7 +961,7 @@ def test_api_export_returns_404_for_missing_assessment(system_client):
 
 
 def test_api_export_returns_422_for_unsupported_format(system_client):
-    """Exporting with an invalid format returns 422 Unprocessable Entity."""
+    """An unknown format returns 422; the supported pdf format succeeds."""
     client, session_factory = system_client
     with session_factory() as session:
         target = TargetApplication(name="Target", base_url="https://test.test/")
@@ -973,9 +973,15 @@ def test_api_export_returns_422_for_unsupported_format(system_client):
         session.commit()
         a_id = assessment.id
 
-    res = client.get(f"/api/assessments/{a_id}/report/export?format=pdf")
+    res = client.get(f"/api/assessments/{a_id}/report/export?format=xml")
     assert res.status_code == 422
     assert "unsupported export format" in res.json()["detail"].lower()
+
+    # PDF is now a supported export format.
+    pdf = client.get(f"/api/assessments/{a_id}/report/export?format=pdf")
+    assert pdf.status_code == 200
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.content[:4] == b"%PDF"
 
 
 # ---------------------------------------------------------------------------

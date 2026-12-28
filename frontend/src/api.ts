@@ -331,7 +331,13 @@ export async function getAssessmentReport(assessmentId: number): Promise<Assessm
   }
 }
 
-export type ExportFormat = 'markdown' | 'json'
+export type ExportFormat = 'markdown' | 'json' | 'pdf'
+
+const exportExtension: Record<ExportFormat, string> = {
+  markdown: 'md',
+  json: 'json',
+  pdf: 'pdf',
+}
 
 export async function downloadAssessmentReportExport(
   assessmentId: number,
@@ -359,7 +365,9 @@ export async function downloadAssessmentReportExport(
 
   const disposition = response.headers.get('content-disposition') || ''
   const filenameMatch = disposition.match(/filename="?([^";]+)"?/)
-  const filename = filenameMatch ? filenameMatch[1] : `security_report_assessment_${assessmentId}.${format === 'markdown' ? 'md' : 'json'}`
+  const filename = filenameMatch
+    ? filenameMatch[1]
+    : `security_report_assessment_${assessmentId}.${exportExtension[format]}`
   const blob = await response.blob()
   return { blob, filename }
 }

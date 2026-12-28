@@ -550,6 +550,19 @@ describe('dashboard pages', () => {
     expect(parseRoute('#/reports/x1')).toEqual({ page: 'reports', id: null })
     expect(parseRoute('')).toEqual({ page: 'overview', id: null })
     expect(parseRoute('#/unknown')).toEqual({ page: 'overview', id: null })
+    expect(parseRoute('#/knowledge')).toEqual({ page: 'knowledge', id: null })
+  })
+
+  it('shows the Security Knowledge section from the navigation', async () => {
+    open('#/overview')
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    window.location.hash = '#/knowledge'
+    expect(
+      await screen.findByRole('heading', { name: 'Security Knowledge', level: 1 }),
+    ).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'HTTP versus HTTPS' })).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'CVSS' })).not.toBeNull()
+    expect(within(nav).getByText('Security Knowledge').getAttribute('aria-current')).toBe('page')
   })
 
   it('marks the active page and changes page from the navigation', async () => {

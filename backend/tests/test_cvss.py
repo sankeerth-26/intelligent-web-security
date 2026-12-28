@@ -228,7 +228,7 @@ def test_an_unknown_rule_is_not_scored():
 
 
 @pytest.mark.parametrize("evidence", [None, {}, {"synthetic": True}, {"raw": "x"}])
-def test_only_lab_evidence_changes_the_sql_injection_reason(evidence):
+def test_only_lab_evidence_changes_the_sql_injection_and_xss_reason(evidence):
     simulated = assess_cvss("WEB-SQLI-001", "confirmed", evidence)
     assert simulated is RULE_CVSS["WEB-SQLI-001"]
     lab = assess_cvss("WEB-SQLI-001", "confirmed", {"synthetic": False})
@@ -237,7 +237,20 @@ def test_only_lab_evidence_changes_the_sql_injection_reason(evidence):
         "Not scored \u2014 insufficient evidence to determine CVSS impact. "
     )
     assert "without a login, not which data could be read" in lab.note
-    for rule_id in RULE_CVSS.keys() - {"WEB-SQLI-001"}:
+
+    # The lab XSS finding keeps the same vector and score, but its explanatory note
+    # describes observed browser execution instead of mere reflection.
+    simulated_xss = assess_cvss("WEB-XSS-001", "confirmed", evidence)
+    assert simulated_xss is RULE_CVSS["WEB-XSS-001"]
+    lab_xss = assess_cvss("WEB-XSS-001", "confirmed", {"synthetic": False})
+    assert lab_xss.score is not None
+    assert lab_xss.score.vector == RULE_CVSS["WEB-XSS-001"].score.vector
+    assert lab_xss.score.score == RULE_CVSS["WEB-XSS-001"].score.score
+    assert "observed the injected script execute" in lab_xss.note
+    assert "input becomes part of the page" not in lab_xss.note
+
+    # No other rule's note depends on lab evidence.
+    for rule_id in RULE_CVSS.keys() - {"WEB-SQLI-001", "WEB-XSS-001"}:
         decision = assess_cvss(rule_id, "confirmed", {"synthetic": False})
         assert decision is RULE_CVSS[rule_id]
 

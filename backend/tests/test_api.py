@@ -182,6 +182,32 @@ def create_assessment(client: TestClient) -> dict:
     return response.json()
 
 
+def _complete_assessment(client: TestClient) -> int:
+    assessment = create_assessment(client)
+    aid = assessment["id"]
+    client.post(f"/api/assessments/{aid}/start")
+    client.post(f"/api/assessments/{aid}/complete")
+    return aid
+
+
+def test_report_export_supports_pdf_with_correct_headers(client: TestClient) -> None:
+    aid = _complete_assessment(client)
+    response = client.get(f"/api/assessments/{aid}/report/export?format=pdf")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.content[:4] == b"%PDF"
+    assert ".pdf" in response.headers.get("content-disposition", "")
+    # The text exports still work and are unchanged in kind.
+    assert client.get(f"/api/assessments/{aid}/report/export?format=json").status_code == 200
+    assert client.get(f"/api/assessments/{aid}/report/export?format=markdown").status_code == 200
+
+
+def test_report_export_rejects_unknown_format(client: TestClient) -> None:
+    aid = _complete_assessment(client)
+    response = client.get(f"/api/assessments/{aid}/report/export?format=xml")
+    assert response.status_code == 422
+
+
 def test_start_assessment_sets_server_timestamp_and_preserves_created_at(
     client: TestClient,
 ) -> None:

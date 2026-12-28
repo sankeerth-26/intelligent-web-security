@@ -42,6 +42,7 @@ from app.reporting import (
     AssessmentInProgressError,
     AssessmentNotFoundError,
     ReportExporter,
+    ReportPdfExporter,
     ReportingService,
     assess_cvss,
     classify_finding_status,
@@ -669,10 +670,10 @@ def export_assessment_report(
     format: Annotated[str, Query()] = "markdown",
 ) -> Response:
     fmt = format.strip().lower()
-    if fmt not in ("markdown", "json"):
+    if fmt not in ("markdown", "json", "pdf"):
         raise HTTPException(
             status_code=422,
-            detail="Unsupported export format. Supported formats are: 'markdown', 'json'.",
+            detail="Unsupported export format. Supported formats are: 'markdown', 'json', 'pdf'.",
         )
 
     service = ReportingService(session)
@@ -685,9 +686,13 @@ def export_assessment_report(
 
     now_str = utc_now().strftime("%Y%m%dT%H%M%SZ")
     if fmt == "markdown":
-        content = ReportExporter.export_markdown(report)
+        content: str | bytes = ReportExporter.export_markdown(report)
         media_type = "text/markdown; charset=utf-8"
         filename = f"security_report_assessment_{assessment_id}_{now_str}.md"
+    elif fmt == "pdf":
+        content = ReportPdfExporter.export_pdf(report)
+        media_type = "application/pdf"
+        filename = f"security_report_assessment_{assessment_id}_{now_str}.pdf"
     else:
         content = ReportExporter.export_json(report)
         media_type = "application/json; charset=utf-8"
