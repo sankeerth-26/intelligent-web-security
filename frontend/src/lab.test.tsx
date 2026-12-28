@@ -241,7 +241,8 @@ describe('mode labels', () => {
     api.getAssessmentReport.mockResolvedValue(report({}))
     open('#/reports/2')
     const view = await screen.findByRole('region', { name: 'Report for Assessment #2' })
-    expect(within(view).getAllByText(LAB_LABEL)).toHaveLength(2)
+    // Mode badge, the facts list, and the new security-overview "Execution mode" field.
+    expect(within(view).getAllByText(LAB_LABEL)).toHaveLength(3)
     expect(within(view).getByText(/^LOCAL LAB ASSESSMENT/).className).toContain('local_lab')
     expect(within(view).getByText('20.5.0')).not.toBeNull()
     expect(within(view).getByText(/does not mean that the application is safe/)).not.toBeNull()

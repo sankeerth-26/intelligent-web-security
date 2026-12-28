@@ -3,10 +3,14 @@ import { downloadAssessmentReportExport, type AssessmentReport, type ExportForma
 import {
   BarList,
   ClassificationBadge,
+  CvssChart,
   CvssDetails,
+  HeaderMatrix,
   ModeBadge,
   RiskPill,
+  SecurityCategoryCards,
   SeverityBadge,
+  SeverityDonut,
   severityBars,
 } from './components'
 import { plainExplanation } from './content/explanations'
@@ -163,6 +167,68 @@ export function ReportView({
             ))}
           </ul>
         </div>
+      )}
+
+      {report.status === 'completed' && (
+        <>
+          <section className="report-section report-overview" aria-label="Security overview">
+            <h4>Security overview</h4>
+            <div className="report-overview__grid">
+              <SeverityDonut report={report} />
+              <dl className="report-overview__facts">
+                <div>
+                  <dt>Overall risk</dt>
+                  <dd className={`risk-text risk-text--${summary.overall_risk}`}>
+                    {summary.overall_risk}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Total findings</dt>
+                  <dd>{summary.total_findings}</dd>
+                </div>
+                <div>
+                  <dt>Execution mode</dt>
+                  <dd>{modeLabels[mode]}</dd>
+                </div>
+                <div>
+                  <dt>Assessed target</dt>
+                  <dd>{report.target_name}</dd>
+                </div>
+                <div>
+                  <dt>Completion status</dt>
+                  <dd>{statusLabels[report.status]}</dd>
+                </div>
+              </dl>
+            </div>
+          </section>
+
+          <section className="report-section" aria-label="Security categories">
+            <h4>Security categories</h4>
+            <p className="field-hint">
+              Each card reflects this assessment only. A check with no finding in its evaluated scope
+              is never reported as passed; unevaluated checks are shown as Not evaluated.
+            </p>
+            <SecurityCategoryCards report={report} />
+          </section>
+
+          <section className="report-section" aria-label="HTTP security headers">
+            <h4>HTTP security headers</h4>
+            <p className="field-hint">
+              Present, missing or ineffective only where the evidence supports it; otherwise Not
+              evaluated.
+            </p>
+            <HeaderMatrix report={report} />
+          </section>
+
+          <section className="report-section" aria-label="CVSS base scores">
+            <h4>CVSS base scores</h4>
+            <p className="field-hint">
+              Standard CVSS 3.1 scale (0.0–10.0). CVSS rating is distinct from the Sentinel severity
+              shown on each finding.
+            </p>
+            <CvssChart report={report} />
+          </section>
+        </>
       )}
 
       {report.summary.category_counts &&

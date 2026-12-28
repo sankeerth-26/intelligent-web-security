@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type {
+  AssessmentReport,
   AssessmentStatus,
   CvssAssessment,
   FindingClassification,
@@ -14,6 +15,14 @@ import {
   statusLabels,
   type Mode,
 } from './format'
+import {
+  categoryViews,
+  confirmedSeverityDistribution,
+  cvssBand,
+  headerViews,
+  scoredFindings,
+  type CheckStatus,
+} from './content/reportAnalysis'
 
 export function PageHeader({
   title,
@@ -190,4 +199,182 @@ export function severityBars(counts: Partial<Record<SeverityLevel, number>>): Ba
     label: severity[0].toUpperCase() + severity.slice(1),
     value: counts[severity] ?? 0,
   }))
+}
+
+// --- report visualizations (presentation-only, from the existing report contract) ----
+
+const SEVERITY_COLOR: Record<string, string> = {
+  critical: '#c62d26',
+  high: '#d7662f',
+  medium: '#cf9512',
+  low: '#3858bf',
+  informational: '#8792a6',
+}
+
+/** A native-SVG donut of the confirmed-finding severity distribution, with a legend. */
+export function SeverityDonut({ report }: { report: AssessmentReport }) {
+  const { order, counts, total } = confirmedSeverityDistribution(report)
+  const present = order.filter((s) => (counts[s] ?? 0) > 0)
+  const r = 54
+  const c = 2 * Math.PI * r
+  let offset = 0
+  const summary = present.length
+    ? present.map((s) => `${counts[s]} ${s}`).join(', ')
+    : 'no confirmed findings'
+  return (
+    <div className="donut">
+      <svg viewBox="0 0 140 140" className="donut__svg" role="img"
+           aria-label={`Confirmed findings by severity: ${summary}`}>
+        <circle cx="70" cy="70" r={r} className="donut__track" />
+        {total > 0 &&
+          present.map((s) => {
+            const value = counts[s] ?? 0
+            const dash = (value / total) * c
+            const seg = (
+              <circle
+                key={s}
+                cx="70"
+                cy="70"
+                r={r}
+                className="donut__seg"
+                stroke={SEVERITY_COLOR[s]}
+                strokeDasharray={`${dash} ${c - dash}`}
+                strokeDashoffset={-offset}
+              />
+            )
+            offset += dash
+            return seg
+          })}
+        <text x="70" y="64" className="donut__total">{total}</text>
+        <text x="70" y="84" className="donut__caption">confirmed</text>
+      </svg>
+      <ul className="donut__legend">
+        {present.length === 0 && <li className="field-hint">No confirmed findings to chart.</li>}
+        {present.map((s) => (
+          <li key={s}>
+            <span className="donut__swatch" style={{ background: SEVERITY_COLOR[s] }} aria-hidden="true" />
+            <span className="donut__legend-label">{s[0].toUpperCase() + s.slice(1)}</span>
+            <span className="donut__legend-value">{counts[s]}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+const CHECK_STATUS_CLASS: Record<CheckStatus, string> = {
+  issue: 'check-status--issue',
+  clear: 'check-status--clear',
+  not_evaluated: 'check-status--none',
+}
+
+/** Four security category cards reflecting the selected assessment. */
+export function SecurityCategoryCards({ report }: { report: AssessmentReport }) {
+  const views = categoryViews(report)
+  return (
+    <div className="category-cards">
+      {views.map((v) => (
+        <div className={`category-card ${CHECK_STATUS_CLASS[v.status]}`} key={v.key}>
+          <div className="category-card__label">{v.label}</div>
+          <div className={`check-status ${CHECK_STATUS_CLASS[v.status]}`}>{v.statusLabel}</div>
+          {v.status === 'issue' && (
+            <div className="category-card__count">
+              {v.findingCount} {v.findingCount === 1 ? 'finding' : 'findings'}
+              {v.simulated && <span className="synthetic-tag">synthetic evidence</span>}
+              {v.browserObserved && <span className="observed-tag">browser-observed</span>}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const HEADER_STATUS_CLASS: Record<string, string> = {
+  present: 'check-status--clear',
+  missing_or_ineffective: 'check-status--issue',
+  not_evaluated: 'check-status--none',
+}
+
+/** Security-header matrix: present / missing-or-ineffective / not evaluated, from evidence. */
+export function HeaderMatrix({ report }: { report: AssessmentReport }) {
+  const rows = headerViews(report)
+  return (
+    <table className="header-matrix">
+      <thead>
+        <tr>
+          <th scope="col">Security header</th>
+          <th scope="col">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((h) => (
+          <tr key={h.name}>
+            <td><code>{h.name}</code></td>
+            <td>
+              <span className={`check-status ${HEADER_STATUS_CLASS[h.status]}`}>{h.statusLabel}</span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+const CVSS_RANGES = [
+  { label: 'Informational', hint: '0.0', band: 'informational' },
+  { label: 'Low', hint: '0.1–3.9', band: 'low' },
+  { label: 'Medium', hint: '4.0–6.9', band: 'medium' },
+  { label: 'High', hint: '7.0–8.9', band: 'high' },
+  { label: 'Critical', hint: '9.0–10.0', band: 'critical' },
+]
+
+/** Horizontal CVSS chart using only actual scores; unscored findings are not invented. */
+export function CvssChart({ report }: { report: AssessmentReport }) {
+  const scored = scoredFindings(report)
+  const unscored = report.findings.length - scored.length
+  return (
+    <div className="cvss-chart">
+      {scored.length === 0 ? (
+        <p className="field-hint">
+          No finding in this assessment carries a CVSS score, so there is nothing to chart. Unscored
+          findings are never given an invented score.
+        </p>
+      ) : (
+        <ul className="cvss-bars" aria-label="CVSS base scores by finding">
+          {scored.map((f) => (
+            <li key={f.id} title={`${f.title}: CVSS ${f.score.toFixed(1)} ${f.rating}`}>
+              <span className="cvss-bars__label">{f.title}</span>
+              <span className="cvss-bars__track" aria-hidden="true">
+                <span
+                  className="cvss-bars__bar"
+                  style={{ width: `${(f.score / 10) * 100}%`, background: SEVERITY_COLOR[cvssBand(f.score).band] }}
+                />
+              </span>
+              <span className="cvss-bars__value">
+                {f.score.toFixed(1)} <span className="cvss-bars__rating">{f.bandLabel} (CVSS)</span>
+                <span className="field-hint cvss-bars__sentinel">Sentinel severity: {f.sentinelSeverity}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ul className="cvss-legend" aria-hidden="true">
+        {CVSS_RANGES.map((range) => (
+          <li key={range.band}>
+            <span className="donut__swatch" style={{ background: SEVERITY_COLOR[range.band] }} />
+            {range.label} <span className="field-hint">{range.hint}</span>
+          </li>
+        ))}
+      </ul>
+      {scored.length > 0 && unscored > 0 && (
+        <p className="field-hint">
+          {unscored === 1
+            ? '1 further finding is omitted from this chart because it is not CVSS-scored.'
+            : `${unscored} further findings are omitted from this chart because they are not CVSS-scored.`}{' '}
+          CVSS rating is distinct from Sentinel severity.
+        </p>
+      )}
+    </div>
+  )
 }
